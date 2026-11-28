@@ -54,6 +54,11 @@ public:
     void saveSingleThumb(QString id, qint64 position = -1);
     bool thumbProcessRunning();
     void processThumbs();
+    // Clears the cached thumb extract errors of every item in the current
+    // library cache (persisted with a single settings sync) and then runs the
+    // full thumb process, so items that previously failed get retried.
+    // Returns false when a library process is already running.
+    bool retryFailedThumbs();
     void processThumb(ThumbExtractor* preview, LibraryListItem27& item, qint64 position = -1);
     // void startThumbProcess(bool vrMode = false);
     void stopThumbProcess();

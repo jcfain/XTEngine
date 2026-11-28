@@ -216,6 +216,8 @@ void WebSocketHandler::processTextMessage(QString message)
         emit reloadLibrary();
     } else if(command == "startMetadataProcess") {
         emit startMetadataProcess();
+    } else if(command == "retryFailedThumbs") {
+        emit retryFailedThumbs();
     } else if(command == "processMetadata") {
         QString metadataKey = json["message"].toString();
         emit processMetadata(metadataKey);

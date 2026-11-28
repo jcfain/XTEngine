@@ -996,6 +996,35 @@ void MediaLibraryHandler::processThumbs()
     });
 }
 
+bool MediaLibraryHandler::retryFailedThumbs()
+{
+    if(isLibraryProcessing())
+    {
+        LogHandler::Warn("[MediaLibraryHandler::retryFailedThumbs] Ignored, a library process is already running");
+        return false;
+    }
+    // Clear the cached thumb extract errors so the full pass below retries
+    // every item that previously failed. Do not sync per item (each sync
+    // writes all settings to disk) -- a single Save() after the loop is enough.
+    bool changed = false;
+    m_mediaLibraryCache.lockForWrite();
+    for(int i = 0; i < m_mediaLibraryCache.length(); i++)
+    {
+        LibraryListItem27* item = m_mediaLibraryCache.value(i);
+        if(!item->metadata.thumbExtractError.isEmpty())
+        {
+            item->metadata.thumbExtractError = nullptr;
+            SettingsHandler::updateLibraryListItemMetaData(*item, false);
+            changed = true;
+        }
+    }
+    m_mediaLibraryCache.unlock();
+    if(changed)
+        SettingsHandler::Save();
+    processThumbs();
+    return true;
+}
+
 ///
 /// \brief MediaLibraryHandler::processThumb
 // This will not play in a NON GUI thread.

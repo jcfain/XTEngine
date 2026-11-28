@@ -34,6 +34,7 @@ signals:
     void setMoneyShot(QString itemID, qint64 pos);
     void reloadLibrary();
     void startMetadataProcess();
+    void retryFailedThumbs();
     void processMetadata(QString itemID);
     void mediaAction(QString action);
     void playMedia(QString id);

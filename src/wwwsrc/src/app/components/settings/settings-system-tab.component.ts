@@ -446,6 +446,19 @@ Continue?`,
         });
     }
 
+    retryFailedThumbs(): void {
+        this.overlayService.open(this.confirmAlertNameID, AlertComponent, {
+            content: `This will retry the thumbnail extraction for all media items that previously failed.
+This process could take a long time.
+Continue?`,
+            titleText: 'Retry failed thumbnails',
+            acceptText: 'Retry',
+            rejectText: 'Cancel',
+            onAccept: () => this.websocketService.sendRetryFailedThumbs(),
+            onClose: () => this.overlayService.close(this.confirmAlertNameID)
+        });
+    }
+
     // TCode commands
     addTCodeCommand(): void {
         this.tcodeCommands.push({ name: '', command: '', hidden: false });

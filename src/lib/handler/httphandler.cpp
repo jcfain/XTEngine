@@ -173,6 +173,10 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
             _mediaLibraryHandler->startMetadataCleanProcess();
         }
     });
+    connect(_webSocketHandler, &WebSocketHandler::retryFailedThumbs, this, [this]() {
+        if(!_mediaLibraryHandler->retryFailedThumbs())
+            _webSocketHandler->sendUserWarning(tr("Please wait for the current media library process to complete!"));
+    });
     connect(_webSocketHandler, &WebSocketHandler::processMetadata, this, [this](QString metadataKey) {
         if(!_mediaLibraryHandler->metadataProcessing()) {
             auto item = _mediaLibraryHandler->findItemByMetadataKey(metadataKey);

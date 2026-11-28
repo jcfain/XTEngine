@@ -138,6 +138,7 @@
             <button (click)="processMetadata()">Process metadata</button>
             <button (click)="cleanMetadata()">Clean metadata</button>
             <button (click)="cleanThumbs()">Clean up thumbs</button>
+            <button (click)="retryFailedThumbs()">Retry failed thumbnails</button>
             <button [disabled]="!tagsDirty" (click)="saveTags()">Save</button>
         </div>
     </div>
