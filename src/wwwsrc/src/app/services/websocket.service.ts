@@ -119,6 +119,10 @@ export class WebsocketService {
     this.send('cleanupThumbs');
   }
 
+  sendRetryFailedThumbs(): void {
+    this.send('retryFailedThumbs');
+  }
+
   sendClean1024Process(): void {
     this.send('clean1024');
   }

@@ -6,14 +6,18 @@
     flex-flow: column;
 }
 
-/* Horizontal toolbar that sits at the top of the media list.
-   Sticky so it stays pinned to the top of the list while scrolling.
-   z-index keeps the sticky bar (and the hamburger dropdown that hangs off it)
-   above the absolutely positioned media list thumbnails. */
+/* Horizontal toolbar. Two instances share this class:
+   - top of page (host has .app-toolbar): sits in its own non-scrolling grid
+     row, so it is NOT sticky (see the :host(.app-toolbar) override below).
+   - full screen media sheet header (host has .media-toolbar-in-sheet): sticky
+     so it stays pinned while the sheet's list scrolls.
+   z-index keeps the bar (and the hamburger dropdown that hangs off it) above
+   the media list; it also forms the stacking context that keeps that dropdown
+   below the modals. */
 .media-toolbar {
     position: sticky;
     top: 0;
-    z-index: 10;
+    z-index: var(--z-sticky);
     display: flex;
     flex-flow: row;
     align-items: center;
@@ -27,12 +31,32 @@
     border-bottom: 1px solid var(--control-border-color);
 }
 
+/* Top-of-page instance: it is in its own (non-scrolling) grid row, so sticky
+   pins nothing. relative (not sticky) keeps the z-index active - the stacking
+   context that traps the hamburger dropdown below the modals - without
+   pinning the bar. The full screen sheet header keeps sticky. */
+:host(.app-toolbar) .media-toolbar {
+    position: relative;
+}
+
 /* Left group: hamburger menu + compact brand mark */
 .toolbar-left {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
+    flex-basis: 25%;
+    justify-content: start;
+}
+
+/* Left group: hamburger menu + compact brand mark */
+.toolbar-center {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-basis: 50%;
+    justify-content: center;
 }
 
 .toolbar-brand {
@@ -50,6 +74,8 @@
     gap: 8px;
     margin-left: auto;
     min-width: 0;
+    flex-basis: 25%;  
+    justify-content: end;
 }
 
 .toolbar-search {
@@ -59,7 +85,7 @@
        min-width in the narrow full screen overlay (whose width is dynamic) */
     flex: 1 1 25vw;
     min-width: 80px;
-    max-width: 400px;
+    /* max-width: 400px; */
     height: var(--control-height);
     padding: 0 4px 0 14px;
     border: 1px solid var(--control-border-color);
@@ -192,7 +218,7 @@
 
     /* .toolbar-right's margin-left: auto disappears with display: contents,
        so the first (always-present) button pushes the icon row to the right. */
-    #shuffleButton {
+    .toolbar-right > button:first-child {
         margin-left: auto;
     }
 

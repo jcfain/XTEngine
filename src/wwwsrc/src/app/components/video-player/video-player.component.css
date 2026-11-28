@@ -193,10 +193,19 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    position: sticky;
-    position: -webkit-sticky;
-    top: 0;
-    z-index: 14;
+    /* position: relative (NOT sticky, no z-index): the container must NOT
+       create a stacking context. A sticky element establishes one, which
+       would trap the settings modal (--z-modal) inside it - then the media
+       list (later in the DOM, z-index auto) paints over the modal at the root
+       level. relative keeps the absolutely positioned children (the controls
+       and the full screen media sheet) anchored to the container without
+       creating a stacking context, so the modal (--z-modal) participates in
+       the root stacking context and covers the top toolbar row (--z-sticky)
+       and the media list, while the toolbar's hamburger dropdown (trapped in
+       the toolbar's --z-sticky context) still paints over the video. The grid
+       is height:100svh with overflow:hidden (it never scrolls), so the old
+       sticky pinning had no effect. */
+    position: relative;
     visibility: hidden;
     overflow: hidden;  
     border-radius: 15px;
@@ -242,7 +251,7 @@ video {
     padding: 10px;
     position: absolute;
     bottom: 0;
-    z-index: 10;
+    z-index: var(--z-sticky);
     box-sizing: border-box;
     background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.8));
     opacity: 0;
@@ -289,7 +298,7 @@ video {
     bottom: var(--video-controls-height, 0px);
     left: 0;
     width: 100%;
-    z-index: 10;
+    z-index: var(--z-sticky);
     display: flex;
     flex-direction: column;
     max-height: calc(100% - var(--video-controls-height, 0px));
@@ -347,13 +356,26 @@ video {
         width: 100%;
     }
     .video-visible-embeded {
-        height: 35vh;
+        height: 30vh;
     }
     .video-container {
         border-radius: 0px;
         margin-left: 0px;
         margin-top: 0px;
         margin-right: 0px;
+    }
+}
+
+/* Mobile landscape (in-page only): the video column is tall and narrow, so
+   fill the area (cover) instead of letterboxing a small width-constrained
+   frame. The explicit height (not just object-fit) makes the video element
+   itself reach the container's full height. Excluded while full screen,
+   where the container is the full viewport and the frame must not be
+   cropped. */
+@media (orientation: landscape) and (max-width: 1099px) {
+    .video-container:not(.video-container-fullscreen) .video {
+        /* object-fit: cover; */
+        height: 100%;
     }
 }
 
@@ -748,7 +770,7 @@ button.video-control.pinned {
     position: fixed;
     left: 2%;
     top: 2%;
-    z-index: 10;
+    z-index: var(--z-sticky);
     width: 45vw;
 }
 
@@ -760,7 +782,7 @@ button.video-control.pinned {
     inset: 0;
     width: 100vw;
     height: 100vh;
-    z-index: 9999;
+    z-index: var(--z-fullscreen);
     background-color: #000;
 }
 
@@ -878,7 +900,7 @@ button.video-control.pinned {
     border: 1px solid rgba(255, 255, 255, 0.25);
     border-radius: 6px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-    z-index: 20;
+    z-index: var(--z-popover);
 }
 
 .media-popover-item {

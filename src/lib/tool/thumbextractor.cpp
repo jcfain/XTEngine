@@ -3,6 +3,7 @@
 #include <QThreadPool>
 
 #include "../handler/loghandler.h"
+#include "../handler/settingshandler.h"
 #include "xmath.h"
 
 ///
@@ -27,9 +28,12 @@ ThumbExtractor::ThumbExtractor(QObject *parent)
             time = m_lastTime;
             timeout = m_lastTimeout;
         }
+        // Track the job so the destructor can guarantee it has finished before
+        // this object is torn down (the job captures `this`).
+        m_activeJobs.storeRelease(m_activeJobs.loadRelaxed() + 1);
         QThreadPool::globalInstance()->start([this, file, time, timeout](){
             LogHandler::Debug("[ThumbExtractor::m_debouncer] Extract");
-            QImage image = extract(file, time, timeout);
+            QImage image = extract(file, time, timeout, &m_stopRequested);
             if(!image.isNull())
             {
                 emit frameExtracted(image.copy());
@@ -45,8 +49,19 @@ ThumbExtractor::ThumbExtractor(QObject *parent)
                 }
                 emit frameExtractionError(error);
             }
+            m_activeJobs.storeRelease(m_activeJobs.loadRelaxed() - 1);
         });
     });
+}
+
+ThumbExtractor::~ThumbExtractor()
+{
+    // Arm the stop flag so any in-flight extract() bails out of its blocking
+    // loops within ~100ms, then wait for every in-flight debounce job to finish
+    // so none of them touch this object (or its QMediaPlayer) after destruction.
+    m_stopRequested.storeRelease(1);
+    while(m_activeJobs.loadRelaxed() > 0)
+        QThread::msleep(10);
 }
 
 ///
@@ -60,6 +75,7 @@ void ThumbExtractor::extractDebounce(QString file, qint64 time, qint64 timeout)
     LogHandler::Debug("[ThumbExtractor::extractDebounce] at: " + QString::number(time) + " from: "+ file);
     {
         QMutexLocker locker(&m_stateMutex);
+        timeout = timeout > 0 ? timeout : SettingsHandler::getThumbExtractionTimeoutMS();
         if(!m_fileChanged)
             m_fileChanged = m_file != file;
         if(m_fileChanged)
@@ -77,7 +93,7 @@ void ThumbExtractor::extractDebounce(QString file, qint64 time, qint64 timeout)
 /// \param timeout
 /// \return
 ///
-QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
+QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout, QAtomicInt* stopFlag)
 {
     LogHandler::Debug("[ThumbExtractor::extract] at: " + QString::number(time) + " from: "+ file);
     auto currentTime = QTime::currentTime().msecsSinceStartOfDay();
@@ -99,6 +115,7 @@ QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
         return QImage();
     }
     bool fileChanged;
+    timeout = timeout > 0 ? timeout : SettingsHandler::getThumbExtractionTimeoutMS();
     QString currentFile;
     {
         QMutexLocker locker(&m_stateMutex);
@@ -116,15 +133,27 @@ QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
     {
         LogHandler::Debug("[ThumbExtractor::extract] File changed: " + currentFile);
         QUrl mediaUrl = QUrl::fromLocalFile(currentFile);
-        // QMediaPlayer lives on the GUI thread - route the call through a queued signal
+        // QMediaPlayer lives on the GUI thread - route the call through a queued signal.
+        // Arm m_pendingLoad BEFORE emitting so on_mediaStatusChanged() (GUI thread)
+        // latches the LoadedMedia for THIS new source. The player is reused across
+        // library items, so mediaStatus() is already LoadedMedia from the previous
+        // file; polling it would exit this loop early, read the old file's duration,
+        // and seek to a position beyond the new (shorter) file's duration -> "Seek timeout".
+        m_pendingLoad.storeRelease(1);
         emit setMediaSource(mediaUrl);
         m_lastDuration = -1;
         {
             QMutexLocker locker(&m_stateMutex);
             m_fileChanged = false;
         }
-        while(m_mediaPlayer->mediaStatus() != QMediaPlayer::LoadedMedia)
+        while(m_pendingLoad.loadAcquire())
         {
+            if(stopFlag && stopFlag->loadRelaxed())
+            {
+                QMutexLocker locker(&m_stateMutex);
+                m_lastError = "Extraction cancelled";
+                return QImage();
+            }
             if(mediaHasError())
             {
                 stopAndWait();
@@ -158,6 +187,12 @@ QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
         while(m_lastDuration <= 0)
         {
             // LogHandler::Debug("[ThumbExtractor::extractSync] mediaStatus: " + QString::number(m_mediaPlayer->mediaStatus()));
+            if(stopFlag && stopFlag->loadRelaxed())
+            {
+                QMutexLocker locker(&m_stateMutex);
+                m_lastError = "Extraction cancelled";
+                return QImage();
+            }
             if(mediaHasError())
             {
                 stopAndWait();
@@ -184,6 +219,12 @@ QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
     while(m_mediaPlayer->position() < position)
     {
         // LogHandler::Debug("[ThumbExtractor::extract] Waiting for seek: " + QString::number(m_mediaPlayer->position()));
+        if(stopFlag && stopFlag->loadRelaxed())
+        {
+            QMutexLocker locker(&m_stateMutex);
+            m_lastError = "Extraction cancelled";
+            return QImage();
+        }
         if(!m_mediaPlayer->isSeekable())
         {
             {
@@ -226,6 +267,14 @@ QImage ThumbExtractor::extract(QString file, qint64 time, qint64 timeout)
             m_extracting.storeRelease(false);
             stopAndWait();
             return image;
+        }
+        if(stopFlag && stopFlag->loadRelaxed())
+        {
+            LogHandler::Debug("[ThumbExtractor::extractSync] Cancelled mediaStatus: " + QString::number(m_mediaPlayer->mediaStatus()));
+            QMutexLocker locker(&m_stateMutex);
+            m_lastError = "Extraction cancelled";
+            m_extracting.storeRelease(false);
+            return QImage();
         }
         if(mediaHasError())
         {
@@ -276,6 +325,9 @@ void ThumbExtractor::createMediaPlayer()
     m_mediaPlayer = new QMediaPlayer(this);
     m_mediaPlayer->setVideoSink(&m_videoSink);
     connect(m_mediaPlayer, &QMediaPlayer::errorOccurred, this, &ThumbExtractor::on_mediaError);
+    // Latch the LoadedMedia belonging to each newly requested source (see m_pendingLoad)
+    // so extract() waits for the NEW file instead of the previous (reused) file's state.
+    connect(m_mediaPlayer, &QMediaPlayer::mediaStatusChanged, this, &ThumbExtractor::on_mediaStatusChanged);
     // Explicit Qt::QueuedConnection: these signals are emitted from the worker thread
     // (extract()) and QMediaPlayer must only be touched from the GUI thread. With the
     // default AutoConnection both objects have GUI-thread affinity, which would make
@@ -434,4 +486,13 @@ void ThumbExtractor::on_mediaError(QMediaPlayer::Error error, const QString &err
     LogHandler::Error("[ThumbExtractor::on_mediaError] "+ m_file);
     QMutexLocker locker(&m_stateMutex);
     m_lastError = errorString;
+}
+
+void ThumbExtractor::on_mediaStatusChanged(QMediaPlayer::MediaStatus status)
+{
+    // Runs on the GUI thread. Clear the pending-load flag only when the media we
+    // requested in extract() has finished loading, so the worker proceeds with the
+    // NEW file's duration/position (not the previous, reused file's).
+    if(status == QMediaPlayer::LoadedMedia && m_pendingLoad.loadAcquire())
+        m_pendingLoad.storeRelease(0);
 }

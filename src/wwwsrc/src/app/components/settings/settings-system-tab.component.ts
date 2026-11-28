@@ -14,7 +14,7 @@ import { WebsocketService } from '../../services/websocket.service';
 import { MessageHandlerService } from '../../services/message-handler.service';
 import { AuthService } from '../../services/auth.service';
 import { SelectHsComponent } from '../select-hs/select-hs.component';
-import { BUILD_VERSION } from '../../build-info';
+import { BUILD_VERSION, WEB_VERSION } from '../../build-info';
 
 interface SettingGroup {
     name: string;
@@ -43,7 +43,7 @@ export class SettingsSystemTabComponent implements OnInit {
 
     groups: SettingGroup[] = [];
     xteVersion = '';
-    webVersion = `v0.7.0b (${BUILD_VERSION})`;
+    webVersion = `${WEB_VERSION} (${BUILD_VERSION})`;
     userAgent = navigator.userAgent;
     userAgentIsDeo = false;
     userAgentIsHereSphere = false;
@@ -200,6 +200,10 @@ export class SettingsSystemTabComponent implements OnInit {
         this.browserName = browserName;
         this.browserFullVersion = fullVersion;
         this.browserMajorVersion = majorVersion;
+    }
+
+    openGuide(): void {
+        window.open('assets/XTP_and_VR_guide.pdf', '_blank');
     }
 
     // DOM <option> values are always strings while the server sends enum
@@ -438,6 +442,19 @@ Continue?`,
             acceptText: 'Clean',
             rejectText: 'Cancel',
             onAccept: () => this.websocketService.sendCleanupThumbsProcess(),
+            onClose: () => this.overlayService.close(this.confirmAlertNameID)
+        });
+    }
+
+    retryFailedThumbs(): void {
+        this.overlayService.open(this.confirmAlertNameID, AlertComponent, {
+            content: `This will retry the thumbnail extraction for all media items that previously failed.
+This process could take a long time.
+Continue?`,
+            titleText: 'Retry failed thumbnails',
+            acceptText: 'Retry',
+            rejectText: 'Cancel',
+            onAccept: () => this.websocketService.sendRetryFailedThumbs(),
             onClose: () => this.overlayService.close(this.confirmAlertNameID)
         });
     }

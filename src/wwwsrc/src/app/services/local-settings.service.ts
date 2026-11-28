@@ -57,7 +57,7 @@ export class LocalSettingsService {
 
     readonly selectedInputDeviceDefault = LocalSettingsService.isExternalPlayerBrowser()
         ? ConnectionInterface.HereSphere
-        : ConnectionInterface.None;
+        : ConnectionInterface.XTPWeb;
     private selectedInputDeviceKey = "selectedInputDevice";
     private selectedInputDeviceSubject = new BehaviorSubject<ConnectionInterface>(this.selectedInputDeviceDefault);
     selectedInputDevice$: Observable<ConnectionInterface> = this.selectedInputDeviceSubject.asObservable();

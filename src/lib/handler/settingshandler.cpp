@@ -128,6 +128,18 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
             // Go ahead and set this so backups can occur if needed
             Migration::MigrateTo592(settingsToLoadFrom);
         }
+        // The legacy "version" float was the pre-0.6.1 versioning scheme. Version
+        // comparisons now use versionMajor/Minor/Revision/Phase, but the float was
+        // never removed during migration, so it lingers in old settings files and
+        // disagrees with the new fields (e.g. float 0.6 alongside 0.6.8b). That
+        // inconsistency made the startup version warnings re-fire across the
+        // recursive Load() passes during migration. MigrateTo592 (above) was the
+        // last consumer of the float, so it is safe to drop the orphaned key now
+        // that the new fields are valid.
+        if(settingsToLoadFrom->contains("version"))
+        {
+            settingsToLoadFrom->remove("version");
+        }
         QString exportDirectory = settingsToLoadFrom->value(SettingKeys::settingsBackupDirectory, _applicationDirPath).toString();
         //if(settingsVersion < XTEVersionNum)
         if(versionLess(settingsVersionMajor, settingsVersionMinor, settingsVersionRevision, settingsVersionPhase))
@@ -200,7 +212,17 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
         locker.relock();
     }
 
+#if !defined(Q_OS_LINUX)
     bool useSystemMediaBackend = getSetting(SettingKeys::useSystemMediaBackend, settingsToLoadFrom).toBool();
+#else
+    bool useSystemMediaBackend = false;
+#endif
+
+    // Default (FFmpeg) backend; the per-OS branches below shadow it when the
+    // system media backend is enabled (on Linux that branch is dead code -
+    // useSystemMediaBackend is forced false - but the final log line still
+    // references this variable, so it must stay).
+    const char* backend = "ffmpeg";
     if(useSystemMediaBackend)
     {
         // https://doc.qt.io/qt-6/qtmultimedia-index.html#changing-backends
@@ -209,9 +231,10 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
         LogHandler::Info("Load Settings: OS is Windows");
         putenv(const_cast<char *>("QT_MEDIA_BACKEND=windows"));
 #elif defined(Q_OS_LINUX)
-        const char* backend = "gstreamer";
-        LogHandler::Info("Load Settings: OS is Linux");
-        setenv("QT_MEDIA_BACKEND", backend, 1);
+        // Gstreamer isnt included in the appimage/flatpak build
+        // const char* backend = "gstreamer";
+        // LogHandler::Info("Load Settings: OS is Linux");
+        // setenv("QT_MEDIA_BACKEND", backend, 1);
 #else // defined(Q_OS_MAC) MAC_OS, IOS or ANDROID
         LogHandler::Info("Load Settings: OS is Other");
         const char* backend = "darwin";
@@ -963,6 +986,20 @@ void SettingsHandler::addStartupMessage(XMessage message, QSettings* settingsToS
     if(!settingsToSaveTo)
         settingsToSaveTo = settings;
     QJsonArray startupMessagesObj = settingsToSaveTo->value("startupMessages").toJsonArray();
+    // Load() is invoked recursively during migration (each step does Save(); Load();),
+    // so a version/migration warning can be re-evaluated and re-queued once per pass.
+    // If the stored version fields are inconsistent this previously produced the same
+    // warning many times over. Deduplicate by message text + level so each warning is
+    // only shown once at startup.
+    for(const QJsonValue& existing : startupMessagesObj)
+    {
+        const QJsonObject existingObj = existing.toObject();
+        if(existingObj.value("message").toString() == message.message
+           && existingObj.value("loglevel").toInt() == (int)message.loglevel)
+        {
+            return;
+        }
+    }
     startupMessagesObj.append(message.toJson());
     settingsToSaveTo->setValue("startupMessages", startupMessagesObj);
     //settingsToSaveTo->sync();
@@ -988,36 +1025,43 @@ bool SettingsHandler::versionEqual(int major1, int minor1, int rev1, QString pha
     return major1 == major2 && minor1 == minor2 && rev1 == rev2 && phase1 == phase2;
 }
 
+// Phase rank for versions with equal major/minor/revision:
+// a (alpha) < b (beta) < rc (release candidate) < empty (release).
+// The phase only decides when the numeric parts are equal, so e.g. 0.7.0rc is
+// never considered less than 0.4.0b just because the phases differ.
+static int versionPhaseRank(const QString& phase)
+{
+    if(phase == QLatin1String("a"))
+        return 0;
+    if(phase == QLatin1String("b"))
+        return 1;
+    if(phase == QLatin1String("rc"))
+        return 2;
+    return 3;
+}
+
 bool SettingsHandler::versionGreater(int major1, int minor1, int rev1, QString phase1, int major2, int minor2, int rev2, QString phase2)
 {
-    if(versionEqual(major1, minor1, rev1, phase1, major2, minor2, rev2, phase2))
-        return false;
-    bool phasechanged = phase1 != phase2;
-    bool phaseUpgraded = false;
-    if(phasechanged)
-    {
-        phaseUpgraded = phase1 == 'a' && phase2 == 'b' || phase1 == 'a' && phase2.isEmpty() || phase1 == 'b' && phase2.isEmpty();
-    }
-    return major1 > major2 ||
-        (major1 == major2 && minor1 > minor2) ||
-        (major1 == major2 && minor1 == minor2 && rev1 > rev2) ||
-        phaseUpgraded;
+    if(major1 != major2)
+        return major1 > major2;
+    if(minor1 != minor2)
+        return minor1 > minor2;
+    if(rev1 != rev2)
+        return rev1 > rev2;
+    // Numeric parts are equal, so the phase decides.
+    return versionPhaseRank(phase1) > versionPhaseRank(phase2);
 }
 
 bool SettingsHandler::versionLess(int major1, int minor1, int rev1, QString phase1, int major2, int minor2, int rev2, QString phase2)
 {
-    if(versionEqual(major1, minor1, rev1, phase1, major2, minor2, rev2, phase2))
-        return false;
-    bool phasechanged = phase1 != phase2;
-    bool phaseDowngraded = false;
-    if(phasechanged)
-    {
-        phaseDowngraded = (phase1 == 'b' && phase2 == 'a') || (phase1.isEmpty() && phase2 == 'a') || (phase1.isEmpty() && phase2 == 'b');
-    }
-    return major1 < major2 ||
-           (major1 == major2 && minor1 < minor2) ||
-           (major1 == major2 && minor1 == minor2 && rev1 < rev2) ||
-            phaseDowngraded;
+    if(major1 != major2)
+        return major1 < major2;
+    if(minor1 != minor2)
+        return minor1 < minor2;
+    if(rev1 != rev2)
+        return rev1 < rev2;
+    // Numeric parts are equal, so the phase decides.
+    return versionPhaseRank(phase1) < versionPhaseRank(phase2);
 }
 
 QVariant SettingsHandler::getSetting(const QString& settingName)
@@ -1068,7 +1112,7 @@ QStringList SettingsHandler::hardwareDecodeOptions()
     return options;
 }
 
-QString SettingsHandler::hardwareDecodeStatus()
+QString SettingsHandler::hardwareDecodeStatus(const QString& pref)
 {
     // C++11 magic static: thread-safe one-time initialization (see
     // hardwareDecodeOptions). The preference is re-read each call so the status
@@ -1078,7 +1122,6 @@ QString SettingsHandler::hardwareDecodeStatus()
     if (!probe.ffmpegAvailable)
         return "FFmpeg backend not available";
 
-    const QString pref = hardwareDecodePreference();
     QStringList parts;
     bool av1Hw = false;
     for (const HwAccelBackend& b : probe.hwAccel)
@@ -1089,7 +1132,7 @@ QString SettingsHandler::hardwareDecodeStatus()
     }
     const QString backends = parts.isEmpty() ? "none" : parts.join(", ");
     if (pref == "disabled")
-        return "Software decoding (disabled) · backends: " + backends;
+        return "Software decoding only · backends: " + backends;
     if (pref == "auto")
         return QString(av1Hw ? "Hardware decoding (auto; backend depends on GPU)"
                              : "Software decoding (auto; no AV1-capable backend)")
@@ -1576,6 +1619,12 @@ bool SettingsHandler::Import(QString file, QSettings::Format format)
     settings->clear();
     copy(&settingsImport, settings);
     settings->sync();
+    // The import updates the settings store on disk, but the in-memory state
+    // variables (playerVolume, selectedDevice, ...) are NOT refreshed. Without
+    // this, the exit-time Save() would write those stale values back over the
+    // freshly-imported ones and revert the import. Suppress the save-on-exit so
+    // the imported values persist. Applies to both desktop and WebUI imports.
+    setSaveOnExit(false);
     emit instance()->settingsImported("Settings Imported", file, true);
     return true;
 }
@@ -1790,8 +1839,18 @@ void SettingsHandler::SaveTCodeCommandMap(QSettings *settingsToSaveTo)
 //     settingsToSaveTo->setValue("tcodeCommands", tcodeCommands);
 // }
 
+void SettingsHandler::shutdown()
+{
+    _shuttingDown = true;
+}
+
 void SettingsHandler::storeMediaMetaDatas(QSettings* settingsToSaveTo)
 {
+    // Shutdown guard: this is called from background workers (thumb/metadata
+    // processes). If the engine is tearing down, the QSettings child may already
+    // be destroyed, so writing here would segfault in QSettings::setValue.
+    if(_shuttingDown)
+        return;
     if(!settingsToSaveTo)
         settingsToSaveTo = settings;
     QVariantHash libraryListItemMetaDatas;
@@ -2038,6 +2097,22 @@ void SettingsHandler::setUseDTRAndRTS(bool value)
 bool SettingsHandler::getUseDTRAndRTS()
 {
     return getSetting(SettingKeys::useDTRAndRTS).toBool();
+}
+
+int SettingsHandler::getThumbExtractionTimeoutMS()
+{
+    int ms = getSetting(SettingKeys::thumbExtractionTimeout).toInt() * 1000;
+    return ms > 0 ? ms : 5000;
+}
+
+int SettingsHandler::getThumbExtractionTimeout()
+{
+    return getSetting(SettingKeys::thumbExtractionTimeout).toInt();
+}
+
+void SettingsHandler::setThumbExtractionTimeout(int seconds)
+{
+    changeSetting(SettingKeys::thumbExtractionTimeout, seconds);
 }
 
 void SettingsHandler::changeSelectedTCodeVersion(TCodeVersion key)
@@ -3500,6 +3575,10 @@ void SettingsHandler::removeLibraryListItemMetaData(const QString key)
 
 void SettingsHandler::updateLibraryListItemMetaData(const LibraryListItem27& item, bool sync)
 {
+    // Shutdown guard: called from background workers. Don't write to the
+    // (possibly destroyed) QSettings while the engine is tearing down.
+    if(_shuttingDown)
+        return;
     QMutexLocker locker(&mutex);
     _libraryListItemMetaDatas.insert(item.nameNoExtension, item.metadata);
     if(sync)
@@ -3588,6 +3667,7 @@ QString SettingsHandler::whirligigPort;
 bool SettingsHandler::whirligigEnabled;
 bool SettingsHandler::_xtpWebSyncEnabled;
 bool SettingsHandler::_saveOnExit = true;
+bool SettingsHandler::_shuttingDown = false;
 bool SettingsHandler::disableSpeechToText;
 bool SettingsHandler::_disableVRScriptSelect;
 bool SettingsHandler::_disableNoScriptFound;

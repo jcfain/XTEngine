@@ -97,10 +97,16 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
         obj["path"] = path;
         obj["success"] = success;
         _webSocketHandler->sendCommand("settingsImported", obj);
-        if(success)
+        // Only auto-restart for WebUI-initiated imports. The WebSocketHandler
+        // arms the guard when a "settingsQuickImport" request arrives; a
+        // desktop-UI import (Import) never sets it and relies on
+        // SettingsDialog's own restart prompt. Consume the guard here so a
+        // failed import (or a later desktop import) can't trigger a restart.
+        bool pendingRestart = _webSocketHandler->pendingWebImportRestart();
+        _webSocketHandler->clearPendingWebImportRestart();
+        if(success && pendingRestart)
         {
             QTimer::singleShot(500, [this]() {
-                SettingsHandler::setSaveOnExit(false);
                 SettingsHandler::Restart();
             });
         }
@@ -166,6 +172,10 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
         {
             _mediaLibraryHandler->startMetadataCleanProcess();
         }
+    });
+    connect(_webSocketHandler, &WebSocketHandler::retryFailedThumbs, this, [this]() {
+        if(!_mediaLibraryHandler->retryFailedThumbs())
+            _webSocketHandler->sendUserWarning(tr("Please wait for the current media library process to complete!"));
     });
     connect(_webSocketHandler, &WebSocketHandler::processMetadata, this, [this](QString metadataKey) {
         if(!_mediaLibraryHandler->metadataProcessing()) {
@@ -774,7 +784,8 @@ void HttpHandler::handleSettings(const QHttpServerRequest &request, QHttpServerR
         // true state next to the control.
         if (map.key == SettingKeys::useHardwareDecoding)
         {
-            settingsObj["value"] = SettingsHandler::hardwareDecodePreference();
+            QString hardwareDecodePreference = SettingsHandler::hardwareDecodePreference();
+            settingsObj["value"] = hardwareDecodePreference;
             QJsonArray options;
             foreach (const QString& opt, SettingsHandler::hardwareDecodeOptions())
             {
@@ -784,7 +795,7 @@ void HttpHandler::handleSettings(const QHttpServerRequest &request, QHttpServerR
                 options.append(option);
             }
             settingsObj["options"] = options;
-            settingsObj["status"] = SettingsHandler::hardwareDecodeStatus();
+            settingsObj["status"] = SettingsHandler::hardwareDecodeStatus(hardwareDecodePreference);
         }
         if (map.key == SettingKeys::mediaThumbObjectFit)
         {
