@@ -218,6 +218,10 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
     bool useSystemMediaBackend = false;
 #endif
 
+    // Default (FFmpeg) backend; the per-OS branches below shadow it when the
+    // system media backend is enabled (on Linux that branch is dead code -
+    // useSystemMediaBackend is forced false - but the final log line still
+    // references this variable, so it must stay).
     const char* backend = "ffmpeg";
     if(useSystemMediaBackend)
     {

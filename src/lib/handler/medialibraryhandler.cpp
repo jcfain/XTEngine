@@ -924,7 +924,7 @@ void MediaLibraryHandler::saveSingleThumb(QString id, qint64 position)
         // which left legacy-jpg items stuck).
         if(item && !_thumbProcessIsRunning && item->managedThumb && !item->thumbFile.contains(".lock."))
         {
-            item->metadata.thumbExtractError = nullptr;
+            item->metadata.thumbExtractError = QString();
             // Target the managed thumb path in the current format so a new
             // generation is written as webp even if the item currently has a
             // legacy jpg. setThumbPath (called in processThumb) will then
@@ -1013,7 +1013,7 @@ bool MediaLibraryHandler::retryFailedThumbs()
         LibraryListItem27* item = m_mediaLibraryCache.value(i);
         if(!item->metadata.thumbExtractError.isEmpty())
         {
-            item->metadata.thumbExtractError = nullptr;
+            item->metadata.thumbExtractError = QString();
             SettingsHandler::updateLibraryListItemMetaData(*item, false);
             changed = true;
         }
@@ -1091,7 +1091,7 @@ void MediaLibraryHandler::processThumb(ThumbExtractor* extractor, LibraryListIte
     if(!item.metadata.thumbExtractError.isEmpty())
     {
         updateToolTip(item);
-        item.metadata.thumbExtractError = nullptr;
+        item.metadata.thumbExtractError = QString();
     }
     SettingsHandler::updateLibraryListItemMetaData(item, false);
     setThumbPath(item);
@@ -1259,7 +1259,7 @@ void MediaLibraryHandler::processThumb(ThumbExtractor* extractor, LibraryListIte
 //         {
 //             LogHandler::Debug("[MediaLibraryHandler::onSaveThumb] Thumb saved: " + item->thumbFile);
 //             ImageFactory::removeCache(item->thumbFile);
-//             item->metadata.thumbExtractError = nullptr;
+//             item->metadata.thumbExtractError = QString();
 //             SettingsHandler::updateLibraryListItemMetaData(*item, false);
 //             setThumbPath(cachedItem);
 //             setThumbState(ThumbState::Ready, cachedItem);

@@ -3,5 +3,5 @@
 // BUILD_VERSION is stamped with the build time on every `ng build` so the
 // player UI can show which build is running (lets you verify the latest
 // deploy actually loaded).
-export const WEB_VERSION = 'v0.7.0rc';
-export const BUILD_VERSION = '2026-11-28 17:54';
+export const WEB_VERSION = 'v0.7.0';
+export const BUILD_VERSION = '2026-11-28 18:36';
