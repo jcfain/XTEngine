@@ -244,8 +244,18 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
     }
     else
     {
-        // FFmpeg backend (Qt default): report codec availability so
-        // unsupported-codec situations (e.g. AV1) are visible in the log.
+        // FFmpeg backend: force it explicitly. Qt's per-platform default is
+        // NOT FFmpeg on Windows (DirectShow) or macOS (AVFoundation), so
+        // without this the bundled FFmpeg (with AV1) would never be selected.
+        // On Linux the GStreamer plugin is excluded from the package, so
+        // FFmpeg is the only available backend.
+#if defined(Q_OS_WIN)
+        putenv(const_cast<char *>("QT_MEDIA_BACKEND=ffmpeg"));
+#else
+        setenv("QT_MEDIA_BACKEND", "ffmpeg", 1);
+#endif
+        // report codec availability so unsupported-codec situations (e.g. AV1)
+        // are visible in the log.
         LogHandler::Info("Using media backend: ffmpeg");
 
         const CodecProbeResult probe = MediaFormat::probeFFmpegCodecs();
