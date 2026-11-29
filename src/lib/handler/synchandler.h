@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QFuture>
+#include <atomic>
 // #include <QtCompress/qzipwriter.h>
 // #include <QtCompress/qzipreader.h>
 #include "tcodehandler.h"
@@ -102,12 +103,15 @@ private:
 
     QMutex _mutex;
     QString _playingStandAloneFunscript;
-    bool _isPaused = false;
-    bool _standAloneLoop;
-    bool _isOtherMediaPlaying = false;
-    double _standAloneFunscriptCurrentTime = 0;
+    // The members below are read from the QtConcurrent worker threads and
+    // written from the main thread, so they must be atomic to guarantee
+    // memory visibility on weakly-ordered architectures (aarch64).
+    std::atomic<bool> _isPaused{false};
+    std::atomic<bool> _standAloneLoop{false};
+    std::atomic<bool> _isOtherMediaPlaying{false};
+    std::atomic<double> _standAloneFunscriptCurrentTime{0};
     qint64 _currentPulseTime = 0;
-    qint64 _seekTime = -1;
+    std::atomic<qint64> _seekTime{-1};
     qint64 _currentLocalVideoTime = 0;
     QFuture<void> _funscriptMediaFuture;
     QFuture<void> _funscriptVRFuture;

@@ -283,7 +283,7 @@ void SyncHandler::playStandAlone() {
                     }
                     else
                     {
-                        _standAloneFunscriptCurrentTime += ((elapsedNS/1000000) * XMediaStateHandler::getPlaybackSpeed());
+                        _standAloneFunscriptCurrentTime.store(_standAloneFunscriptCurrentTime.load() + (elapsedNS/1000000) * XMediaStateHandler::getPlaybackSpeed());
                     }
                     // LogHandler::Debug("_standAloneFunscriptCurrentTime: "+QString::number(_standAloneFunscriptCurrentTime));
                     QString tcode = buildChannelActions(_standAloneFunscriptCurrentTime);
@@ -435,7 +435,13 @@ void SyncHandler::syncOtherMediaFunscript(std::function<InputConnectionPacket()>
                     QString tcode = buildChannelActions(currentTime, FunscriptHandler::getScriptOffSet());
                     if(_funscriptMediaFuture.isCanceled())
                         break;
-                    if(!tcode.isEmpty() && !isPaused())
+                    if(isPaused())
+                    {
+                        // Paused: buildChannelActions above keeps the UI position
+                        // updating, but yield here so we don't busy-spin a core.
+                        QThread::msleep(50);
+                    }
+                    else if(!tcode.isEmpty())
                     {
                         emit sendTCode(tcode);
                         sendPulse(mSecTimer.elapsed(), nextPulseTime);
@@ -542,7 +548,13 @@ void SyncHandler::syncInputDeviceFunscript(const LibraryListItem27 &libraryItem)
                     QString tcode = buildChannelActions(vrTime, FunscriptHandler::getScriptOffSet() ?: FunscriptHandler::getGlobalOffsetWeb());
                     if(_funscriptVRFuture.isCanceled())
                         break;
-                    if(!tcode.isEmpty() && !isPaused())
+                    if(isPaused())
+                    {
+                        // Paused: buildChannelActions above keeps the UI position
+                        // updating, but yield here so we don't busy-spin a core.
+                        QThread::msleep(50);
+                    }
+                    else if(!tcode.isEmpty())
                     {
                         emit sendTCode(tcode);
                     //     LogHandler::Debug("timer "+QString::number((round(timer.nsecsElapsed()) / 1000000)));
