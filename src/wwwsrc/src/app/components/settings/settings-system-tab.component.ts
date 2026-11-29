@@ -43,6 +43,7 @@ export class SettingsSystemTabComponent implements OnInit {
 
     groups: SettingGroup[] = [];
     xteVersion = '';
+    xteCommit = '';
     webVersion = `${WEB_VERSION} (${BUILD_VERSION})`;
     userAgent = navigator.userAgent;
     userAgentIsDeo = false;
@@ -96,13 +97,13 @@ export class SettingsSystemTabComponent implements OnInit {
         this.serverService.remoteUserSettings$.subscribe(settings => {
             if (settings) {
                 this.xteVersion = settings.xteVersion || 'Unknown';
-                if(this.xteVersion.length && settings.xteBuildTimeStamp) {
-                    const xteBuildTimeStamp = new Date(settings.xteBuildTimeStamp);
-                    if (!isNaN(xteBuildTimeStamp.getTime())) {
-                        // Format as "YYYY-MM-DD HH:MM" to match the web BUILD_VERSION.
-                        const pad = (n: number) => n.toString().padStart(2, '0');
-                        const stamp = `${xteBuildTimeStamp.getFullYear()}-${pad(xteBuildTimeStamp.getMonth() + 1)}-${pad(xteBuildTimeStamp.getDate())} ${pad(xteBuildTimeStamp.getHours())}:${pad(xteBuildTimeStamp.getMinutes())}`;
-                        this.xteVersion += ` (${stamp})`;
+                // Show the exact commit the engine was built from (SHA + commit
+                // date) so it's easy to look up in git history. The commit date
+                // is far more useful than the build time for this.
+                if (settings.xteCommit) {
+                    this.xteCommit = settings.xteCommit;
+                    if (settings.xteCommitDate) {
+                        this.xteCommit += ` (${settings.xteCommitDate})`;
                     }
                 }
                 this.userTags = settings.userTags || [];

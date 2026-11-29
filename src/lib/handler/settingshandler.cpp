@@ -35,6 +35,17 @@ const QString SettingsHandler::XTEVersionPhase = STRINGIFY(VERSION_PHASE);
 const QString SettingsHandler::XTEVersion = VERSION_STRING;
 const QString SettingsHandler::XTEBuildTimeStamp = buildTimeStampFromMacros(__DATE__, __TIME__);
 const QString SettingsHandler::XTEVersionTimeStamp = QString(XTEVersion +" %1").arg(XTEBuildTimeStamp);
+// XTE_COMMIT / XTE_COMMIT_DATE are stamped by CI with the exact git commit the
+// engine was built from (SHA + author date), so the WebUI can show which commit
+// is running. Local/dev builds leave them unset -> "unknown".
+#ifndef XTE_COMMIT
+#define XTE_COMMIT "unknown"
+#endif
+#ifndef XTE_COMMIT_DATE
+#define XTE_COMMIT_DATE "unknown"
+#endif
+const QString SettingsHandler::XTECommit = QString::fromUtf8(XTE_COMMIT);
+const QString SettingsHandler::XTECommitDate = QString::fromUtf8(XTE_COMMIT_DATE);
 
 SettingsHandler::SettingsHandler(){
     m_settingsChangedNotificationDebounce.setSingleShot(true);

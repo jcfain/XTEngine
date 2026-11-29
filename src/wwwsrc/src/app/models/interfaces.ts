@@ -143,6 +143,8 @@ export interface RemoteUserSettings {
     os: string;
     xteVersion: string;
     xteBuildTimeStamp: string;
+    xteCommit: string;
+    xteCommitDate: string;
     webSocketServerPort: number;
     connection: ConnectionInfo;
     hasLaunchPass: boolean;

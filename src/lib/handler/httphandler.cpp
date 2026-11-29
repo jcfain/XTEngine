@@ -723,6 +723,8 @@ void HttpHandler::handleSettings(const QHttpServerRequest &request, QHttpServerR
 #endif
     root["xteVersion"] = SettingsHandler::XTEVersion;
     root["xteBuildTimeStamp"] = SettingsHandler::XTEBuildTimeStamp;
+    root["xteCommit"] = SettingsHandler::XTECommit;
+    root["xteCommitDate"] = SettingsHandler::XTECommitDate;
 
     root["webSocketServerPort"] = _webSocketHandler->getServerPort();
 

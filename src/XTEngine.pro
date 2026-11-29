@@ -14,6 +14,13 @@ equals(QT_MAJOR_VERSION, 5) {
 TARGET = xtengine
 TEMPLATE = lib
 DEFINES += XTENGINE_LIBRARY
+# XTE_COMMIT / XTE_COMMIT_DATE are stamped by CI (the exact git commit the engine
+# was built from) and shown in the WebUI System tab. Local/dev builds leave them
+# unset -> "unknown".
+isEmpty(XTE_COMMIT): XTE_COMMIT = unknown
+isEmpty(XTE_COMMIT_DATE): XTE_COMMIT_DATE = unknown
+DEFINES += XTE_COMMIT=\\\"$$XTE_COMMIT\\\"
+DEFINES += XTE_COMMIT_DATE=\\\"$$XTE_COMMIT_DATE\\\"
 # DEFINES += _STRINGIFY(x) #x
 # DEFINES += STRINGIFY(x) _STRINGIFY(x)
 

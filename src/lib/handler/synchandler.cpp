@@ -386,79 +386,14 @@ void SyncHandler::syncOtherMediaFunscript(std::function<InputConnectionPacket()>
     stopAll();
     QMutexLocker locker(&_mutex);
     LogHandler::Debug("syncOtherMediaFunscript start thread");
-    _funscriptMediaFuture = QtConcurrent::run([this](std::function<InputConnectionPacket()> getCurrentPacket)
+    _funscriptMediaFuture = QtConcurrent::run([this, getCurrentPacket]()
     {
-        InputConnectionPacket currentPacket;
-        bool lastStatePlaying = false;
-        double lastPlaybackSpeed = 1.0;
-        QElapsedTimer mSecTimer;
-        qint64 executionTimeNS = 1000000;
-        double timeTracker = 0;
-        qint64 lastTime = 0;
-        qint64 nextPulseTime = SettingsHandler::getLubePulseFrequency();
-        qint64 timer1 = 0;
-        qint64 timer2 = 0;
-        mSecTimer.start();
-        emit syncStart();
-        while (!_funscriptMediaFuture.isCanceled() && _isOtherMediaPlaying)
-        {
-            double elapsedNS = timer2 - timer1;
-            if (elapsedNS >= executionTimeNS)
-            {
-                timer1 = timer2;
-                currentPacket = getCurrentPacket();
-                if(lastStatePlaying && !currentPacket.playing) {
-                    emit sendTCode("DSTOP");
-                }
-                lastStatePlaying = currentPacket.playing;
-                if(currentPacket.playbackSpeed > 0 && lastPlaybackSpeed != currentPacket.playbackSpeed) {
-                    XMediaStateHandler::setPlaybackSpeed(currentPacket.playbackSpeed);
-                    lastPlaybackSpeed = currentPacket.playbackSpeed;
-                    LogHandler::Debug("syncOtherMediaFunscript: change playback rate: " + QString::number(currentPacket.playbackSpeed));
-                }
-                //timer.start();
-                if(currentPacket.playing && isLoaded() && !currentPacket.path.isEmpty() && currentPacket.duration > 0)
-                {
-                    qint64 currentTime = currentPacket.currentTime;
-                    if(currentTime != lastTime)
-                    {
-                        lastTime = currentTime;
-                        timeTracker = lastTime;
-                    }
-                    else
-                    {
-                        timeTracker += elapsedNS/1000000;
-                        // LogHandler::Debug("timeTracker: " + QString::number(timeTracker));
-                        currentTime = timeTracker;
-                    }
-                    // LogHandler::Debug("currentTime: "+QString::number(currentTime));
-                    QString tcode = buildChannelActions(currentTime, FunscriptHandler::getScriptOffSet());
-                    if(_funscriptMediaFuture.isCanceled())
-                        break;
-                    if(isPaused())
-                    {
-                        // Paused: buildChannelActions above keeps the UI position
-                        // updating, but yield here so we don't busy-spin a core.
-                        QThread::msleep(50);
-                    }
-                    else if(!tcode.isEmpty())
-                    {
-                        emit sendTCode(tcode);
-                        sendPulse(mSecTimer.elapsed(), nextPulseTime);
-                    }
-
-                } else {
-                    QThread::msleep(100);
-                }
-            }
-            timer2 = mSecTimer.nsecsElapsed();
-        }
-        _currentLocalVideoTime = 0;
-        emit sendTCode("DSTOP");
-        _tcodeHandler->clearDelayedActions();
-        LogHandler::Debug("exit syncFunscript");
-        emit syncEnd();
-    }, getCurrentPacket);
+        runSyncLoop(
+            [this]() { return !_funscriptMediaFuture.isCanceled() && _isOtherMediaPlaying; },
+            getCurrentPacket,
+            /*applySpeedMultiplier=*/false,
+            /*useWebOffsetFallback=*/false);
+    });
 }
 
 void SyncHandler::syncInputDeviceFunscript(const LibraryListItem27 &libraryItem)
@@ -468,115 +403,96 @@ void SyncHandler::syncInputDeviceFunscript(const LibraryListItem27 &libraryItem)
     LogHandler::Debug("syncInputDeviceFunscript start thread");
     _funscriptVRFuture = QtConcurrent::run([this]()
     {
-        std::shared_ptr<FunscriptAction> actionPosition;
-        InputConnectionPacket currentVRPacket;
-        double timeTracker = 0;
-        qint64 lastVRTime = 0;
-        //qint64 lastVRSyncResetTime = 0;
-        QElapsedTimer mSecTimer;
-        qint64 timer1 = 0;
-        qint64 timer2 = 0;
-        mSecTimer.start();
-        QString videoPath;
-        qint64 duration = 0;
-        qint64 nextPulseTime = SettingsHandler::getLubePulseFrequency();
-        bool lastStatePlaying = false;
-        double lastPlaybackSpeed = 1.0;
-        qint64 executionTimeNS = 1000000;
-        emit syncStart();
-        while (!_funscriptVRFuture.isCanceled() && _inputDeviceHandler && _inputDeviceHandler->isConnected() && !_isOtherMediaPlaying)
-        {
-            //execute once every millisecond
-            double elapsedNS = timer2 - timer1;
-            if (elapsedNS >= executionTimeNS)
+        runSyncLoop(
+            [this]() { return !_funscriptVRFuture.isCanceled() && _inputDeviceHandler &&
+                             _inputDeviceHandler->isConnected() && !_isOtherMediaPlaying; },
+            [this]() { return _inputDeviceHandler->getCurrentPacket(); },
+            /*applySpeedMultiplier=*/true,
+            /*useWebOffsetFallback=*/true,
+            /*onExit=*/[this]()
             {
-                timer1 = timer2;
-                currentVRPacket = _inputDeviceHandler->getCurrentPacket();
-                if(lastStatePlaying && !currentVRPacket.playing) {
-                    emit sendTCode("DSTOP");
-                }
-                lastStatePlaying = currentVRPacket.playing;
-                if(currentVRPacket.playbackSpeed > 0 && lastPlaybackSpeed != currentVRPacket.playbackSpeed) {
-                    XMediaStateHandler::setPlaybackSpeed(currentVRPacket.playbackSpeed);
-                    lastPlaybackSpeed = currentVRPacket.playbackSpeed;
-                    LogHandler::Debug("syncInputDeviceFunscript: change playback rate: " + QString::number(currentVRPacket.playbackSpeed));
-                }
-                //timer.start();
-                if(currentVRPacket.playing && isLoaded() && !currentVRPacket.path.isEmpty() && currentVRPacket.duration > 0)
-                {
-                    if(videoPath.isEmpty())
-                        videoPath = currentVRPacket.path;
-                    if(!duration)
-                        duration = currentVRPacket.duration;
-        //                LogHandler::Debug("timer1: "+QString::number(timer1));
-        //                LogHandler::Debug("timer2: "+QString::number(timer2));
-                        //LogHandler::Debug("timer2 - timer1 "+QString::number(timer2-timer1));
-        //                LogHandler::Debug("Out timeTracker: "+QString::number(timeTracker));
-                    qint64 vrTime = currentVRPacket.currentTime;
-                    if(lastVRTime != vrTime)
-                    {
-                        //LogHandler::Debug("VR time reset: "+QString::number(currentTime));
-                        lastVRTime = vrTime;
-                        timeTracker = vrTime;
-                    }
-                    else
-                    {
-                       //  LogHandler::Debug("elapsedNS: " + QString::number(elapsedNS));
-                       //  LogHandler::Debug("elapsedNS/1000000: " + QString::number(elapsedNS/1000000));
-                        timeTracker += ((elapsedNS/1000000) * lastPlaybackSpeed);
-                       // LogHandler::Debug("timeTracker: " + QString::number(timeTracker));
-                        vrTime = timeTracker;
-                    }
-                    //LogHandler::Debug("funscriptHandler->getPosition: "+QString::number(currentTime));
-//                     actionPosition = _funscriptHandler->getPosition(vrTime);
-//                     if(actionPosition != nullptr) {
-//                         emit channelPositionChange(TCodeChannelLookup::Stroke(), actionPosition->pos);
-// //                        LogHandler::Debug("actionPosition != nullptr/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////pos: "+QString::number(actionPosition->pos));
-// //                        LogHandler::Debug("actionPosition != nullptr/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////speed: "+QString::number(actionPosition->speed));
-// //                        LogHandler::Debug("actionPosition != nullptr/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////lastPos: "+QString::number(actionPosition->lastPos));
-// //                        LogHandler::Debug("actionPosition != nullptr/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////lastSpeed: "+QString::number(actionPosition->lastSpeed));
-//                     }
-                    // foreach(auto funscriptHandler, _funscriptHandlers)
-                    // {
-                    //     auto action = funscriptHandler->getPosition(vrTime);
-                    //     if(action != nullptr)
-                    //     {
-                    //         actions.insert(funscriptHandler->channel(), action);
-                    //         emit channelPositionChange(funscriptHandler->channel(), action->pos, action->speed, ChannelTimeType::Interval);
-                    //     }
-                    // }
-                    QString tcode = buildChannelActions(vrTime, FunscriptHandler::getScriptOffSet() ?: FunscriptHandler::getGlobalOffsetWeb());
-                    if(_funscriptVRFuture.isCanceled())
-                        break;
-                    if(isPaused())
-                    {
-                        // Paused: buildChannelActions above keeps the UI position
-                        // updating, but yield here so we don't busy-spin a core.
-                        QThread::msleep(50);
-                    }
-                    else if(!tcode.isEmpty())
-                    {
-                        emit sendTCode(tcode);
-                    //     LogHandler::Debug("timer "+QString::number((round(timer.nsecsElapsed()) / 1000000)));
-                        sendPulse(timer1/1000000, nextPulseTime);
-                    }
-                //}
-                } else {
-                    QThread::msleep(100);
-                }
-            }
-            timer2 = mSecTimer.nsecsElapsed();
-            // LogHandler::Debug("timer nsecsElapsed: "+QString::number(timer2));
-        }
-
-        QMutexLocker locker(&_mutex);
-        emit sendTCode("DSTOP");
-        _tcodeHandler->clearDelayedActions();
-        //emit funscriptVREnded(videoPath, funscript, duration);
-        LogHandler::Debug("exit syncInputDeviceFunscript");
-        XMediaStateHandler::setPlaybackSpeed(1.0);
-        emit syncEnd();
+                QMutexLocker locker(&_mutex);
+                XMediaStateHandler::setPlaybackSpeed(1.0);
+            });
     });
+}
+
+void SyncHandler::runSyncLoop(std::function<bool()> shouldContinue,
+                              std::function<InputConnectionPacket()> getPacket,
+                              bool applySpeedMultiplier,
+                              bool useWebOffsetFallback,
+                              std::function<void()> onExit)
+{
+    InputConnectionPacket currentPacket;
+    bool lastStatePlaying = false;
+    double lastPlaybackSpeed = 1.0;
+    QElapsedTimer mSecTimer;
+    qint64 executionTimeNS = 1000000;
+    double timeTracker = 0;
+    qint64 lastTime = 0;
+    qint64 nextPulseTime = SettingsHandler::getLubePulseFrequency();
+    qint64 timer1 = 0;
+    qint64 timer2 = 0;
+    mSecTimer.start();
+    emit syncStart();
+    while (shouldContinue())
+    {
+        double elapsedNS = timer2 - timer1;
+        if (elapsedNS >= executionTimeNS)
+        {
+            timer1 = timer2;
+            currentPacket = getPacket();
+            if(lastStatePlaying && !currentPacket.playing) {
+                emit sendTCode("DSTOP");
+            }
+            lastStatePlaying = currentPacket.playing;
+            if(currentPacket.playbackSpeed > 0 && lastPlaybackSpeed != currentPacket.playbackSpeed) {
+                XMediaStateHandler::setPlaybackSpeed(currentPacket.playbackSpeed);
+                lastPlaybackSpeed = currentPacket.playbackSpeed;
+                LogHandler::Debug("sync: change playback rate: " + QString::number(currentPacket.playbackSpeed));
+            }
+            if(currentPacket.playing && isLoaded() && !currentPacket.path.isEmpty() && currentPacket.duration > 0)
+            {
+                qint64 currentTime = currentPacket.currentTime;
+                if(currentTime != lastTime)
+                {
+                    lastTime = currentTime;
+                    timeTracker = lastTime;
+                }
+                else
+                {
+                    timeTracker += elapsedNS/1000000 * (applySpeedMultiplier ? lastPlaybackSpeed : 1.0);
+                    currentTime = timeTracker;
+                }
+                int offset = FunscriptHandler::getScriptOffSet();
+                if(useWebOffsetFallback && offset == 0)
+                    offset = FunscriptHandler::getGlobalOffsetWeb();
+                QString tcode = buildChannelActions(currentTime, offset);
+                if(!shouldContinue())
+                    break;
+                if(isPaused())
+                {
+                    // Paused: buildChannelActions above keeps the UI position
+                    // updating, but yield here so we don't busy-spin a core.
+                    QThread::msleep(50);
+                }
+                else if(!tcode.isEmpty())
+                {
+                    emit sendTCode(tcode);
+                    sendPulse(mSecTimer.elapsed(), nextPulseTime);
+                }
+            } else {
+                QThread::msleep(100);
+            }
+        }
+        timer2 = mSecTimer.nsecsElapsed();
+    }
+    if(onExit)
+        onExit();
+    emit sendTCode("DSTOP");
+    _tcodeHandler->clearDelayedActions();
+    LogHandler::Debug("exit sync loop");
+    emit syncEnd();
 }
 qint64 actionIndexTracker = 0;
 QString SyncHandler::buildChannelActions(qint64 time, int offset)

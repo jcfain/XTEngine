@@ -110,9 +110,7 @@ private:
     std::atomic<bool> _standAloneLoop{false};
     std::atomic<bool> _isOtherMediaPlaying{false};
     std::atomic<double> _standAloneFunscriptCurrentTime{0};
-    qint64 _currentPulseTime = 0;
     std::atomic<qint64> _seekTime{-1};
-    qint64 _currentLocalVideoTime = 0;
     QFuture<void> _funscriptMediaFuture;
     QFuture<void> _funscriptVRFuture;
     QFuture<void> _funscriptStandAloneFuture;
@@ -129,6 +127,17 @@ private:
     // FunscriptHandler* createFunscriptHandler(QString channel, QByteArray funscript);
 
     QString buildChannelActions(qint64 time, int offset = 0);
+
+    // Shared worker loop for the media and input-device funscript sync paths.
+    // The two public entry points (syncOtherMediaFunscript /
+    // syncInputDeviceFunscript) differ only in the packet source, the loop
+    // condition, whether the time advance is scaled by the playback speed,
+    // whether the web global offset fallback applies, and the on-exit cleanup.
+    void runSyncLoop(std::function<bool()> shouldContinue,
+                     std::function<InputConnectionPacket()> getPacket,
+                     bool applySpeedMultiplier,
+                     bool useWebOffsetFallback,
+                     std::function<void()> onExit = {});
 
     void sendPulse(qint64 currentMsecs, qint64 &nextPulseTime);
 
