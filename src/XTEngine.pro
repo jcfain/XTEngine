@@ -183,15 +183,13 @@ CONFIG(debug, debug|release) {
 } else: CONFIG(release, debug|release): {
     DESTDIR = $$shell_path($$OUT_PWD/release)
 }
-# Keep object files + moc/rcc/uic generated sources OUT of $$DESTDIR (release/):
-# qmake's default puts them in the target dir. Point them at the build root
-# (OUT_PWD) - a plain dir that already exists, so no mkdir is needed and
-# release/ (which is what gets shipped) only holds the built lib. shell_path()
-# (like DESTDIR above) makes it a native path on Windows / a no-op on Linux.
-OBJECTS_DIR = $$shell_path($$OUT_PWD)
-MOC_DIR     = $$shell_path($$OUT_PWD)
-RCC_DIR     = $$shell_path($$OUT_PWD)
-UI_DIR      = $$shell_path($$OUT_PWD)
+# NOTE: do NOT set OBJECTS_DIR/MOC_DIR/RCC_DIR/UI_DIR here. qmake's default
+# already puts object files and moc/rcc/uic generated sources in the build
+# root (OUT_PWD), NOT in $$DESTDIR (release/) - which is what gets shipped.
+# An ABSOLUTE OBJECTS_DIR (e.g. $$shell_path($$OUT_PWD)) breaks qmake on
+# Windows: createResponseFile() prepends output_dir to OBJECTS_DIR, so an
+# absolute path doubles up ("D:/a/.../build-release/D:/a/.../build-release/
+# object_script...") and qmake exits 1. Leave them at the default.
 
 equals(QT_MAJOR_VERSION, 5) {
     INCLUDEPATH += $$PWD/../../HttpServer/src
