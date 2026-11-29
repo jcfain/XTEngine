@@ -4,6 +4,7 @@
 #include "XTEngine_global.h"
 
 #include <QObject>
+#include <atomic>
 #include "../struct/LibraryListItem27.h"
 
 class MediaLibraryHandler;
@@ -34,7 +35,9 @@ private:
     static MediaLibraryHandler* m_libraryHandler;
     static LibraryListItem27 m_playingItem;
     static bool m_isInternal;
-    static qreal m_playbackSpeed;
+    // Written from the main thread and the QtConcurrent worker threads, so it
+    // must be atomic for cross-core visibility on weakly-ordered architectures.
+    static std::atomic<qreal> m_playbackSpeed;
 };
 
 #endif // XMEDIASTATEHANDLER_H

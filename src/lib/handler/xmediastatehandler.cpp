@@ -91,4 +91,4 @@ qreal XMediaStateHandler::getPlaybackSpeed()
 LibraryListItem27 XMediaStateHandler::m_playingItem;
 MediaLibraryHandler* XMediaStateHandler::m_libraryHandler = 0;
 bool XMediaStateHandler::m_isInternal;
-qreal XMediaStateHandler::m_playbackSpeed = 1;
+std::atomic<qreal> XMediaStateHandler::m_playbackSpeed = 1;
