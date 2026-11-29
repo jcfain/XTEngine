@@ -598,11 +598,16 @@ qint64 FunscriptHandler::findClosest(const qint64& value, const QList<qint64>& a
 void FunscriptHandler::calculateSpeedModifier(int& interval)
 {
     qreal speedmodifier = XMediaStateHandler::getPlaybackSpeed();
-    if(speedmodifier > 0 && speedmodifier != 1.0 && speedmodifier < 2.0)
+    if(speedmodifier > 0 && speedmodifier != 1.0)
     {
         LogHandler::Debug("interval before: "+ QString::number(interval));
-        interval = round(speedmodifier < 1.0 ? interval / speedmodifier :
-                             interval - ((interval * speedmodifier) - interval));
+        // Scale the action interval by 1/speed in both directions so the device
+        // motion speed matches the requested playback rate. The previous "faster"
+        // branch used interval*(2-speed) (non-linear, collapsing toward 0 near 2x)
+        // and a "< 2.0" guard that disabled the modifier entirely at/above 2x.
+        // Clamp to >=1ms so very high speeds can't zero out the interval.
+        int scaled = (int)round(interval / speedmodifier);
+        interval = scaled < 1 ? 1 : scaled;
         LogHandler::Debug("interval after: "+ QString::number(interval));
     }
 }
