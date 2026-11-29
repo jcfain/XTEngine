@@ -20,6 +20,9 @@ void SyncHandler::togglePause()
 }
 void SyncHandler::setPause(bool paused)
 {
+    // TEMP DEBUG (aarch64 pause visibility): record the value the MAIN thread
+    // is storing so we can compare it against what the sync worker thread reads.
+    LogHandler::Debug("setPause: " + QString::number(paused) + " (was " + QString::number(_isPaused.load()) + ")");
     _isPaused = paused;
     if(paused) {
         emit sendTCode("DSTOP");
@@ -433,6 +436,7 @@ void SyncHandler::runSyncLoop(std::function<bool()> shouldContinue,
     qint64 nextPulseTime = SettingsHandler::getLubePulseFrequency();
     qint64 timer1 = 0;
     qint64 timer2 = 0;
+    qint64 lastPauseDebugLog = 0;
     mSecTimer.start();
     emit syncStart();
     while (shouldContinue())
@@ -442,6 +446,12 @@ void SyncHandler::runSyncLoop(std::function<bool()> shouldContinue,
         {
             timer1 = timer2;
             currentPacket = getPacket();
+            // TEMP DEBUG (aarch64 pause visibility): show what the WORKER thread
+            // observes for the pause flag, throttled to ~2Hz so it doesn't flood.
+            if(mSecTimer.elapsed() - lastPauseDebugLog >= 500) {
+                lastPauseDebugLog = mSecTimer.elapsed();
+                LogHandler::Debug("runSyncLoop: isPaused=" + QString::number(isPaused()) + " playing=" + QString::number(currentPacket.playing) + " pathEmpty=" + QString::number(currentPacket.path.isEmpty()));
+            }
             if(lastStatePlaying && !currentPacket.playing) {
                 emit sendTCode("DSTOP");
             }
