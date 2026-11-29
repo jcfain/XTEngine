@@ -108,6 +108,8 @@ public:
     static const QString XTEVersion;
     static const QString XTEVersionTimeStamp;
     static const QString XTEBuildTimeStamp;
+    static const QString XTECommit;
+    static const QString XTECommitDate;
 
     static const int XTEVersionMajor;
     static const int XTEVersionMinor;
