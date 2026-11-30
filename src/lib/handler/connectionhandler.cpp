@@ -208,9 +208,9 @@ void ConnectionHandler::initInputConnection(ConnectionInterface inputConnection)
 {
     if(inputConnection == ConnectionInterface::Gamepad)
     {
-        connect(_gamepadHandler, &GamepadHandler::connectionChange, this, &ConnectionHandler::on_gamepad_connectionChanged);
-        connect(_gamepadHandler, &GamepadHandler::emitTCode, this, &ConnectionHandler::sendTCode);
-        connect(_gamepadHandler, &GamepadHandler::emitAction, this, &ConnectionHandler::action);
+        connect(_gamepadHandler, &GamepadHandler::connectionChange, this, &ConnectionHandler::on_gamepad_connectionChanged, Qt::UniqueConnection);
+        connect(_gamepadHandler, &GamepadHandler::emitTCode, this, &ConnectionHandler::sendTCode, Qt::UniqueConnection);
+        connect(_gamepadHandler, &GamepadHandler::emitAction, this, &ConnectionHandler::action, Qt::UniqueConnection);
         _gamepadHandler->init();
         return;
     }

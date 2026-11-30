@@ -123,7 +123,17 @@ void XTEngine::init()
         connect(_httpHandler, &HttpHandler::skipToMoneyShot, this, &XTEngine::skipToMoneyShot);
         connect(_httpHandler, &HttpHandler::skipToNextAction, this, &XTEngine::skipToNextAction);
         connect(_httpHandler, &HttpHandler::cleanupThumbs, _mediaLibraryHandler, &MediaLibraryHandler::cleanGlobalThumbDirectory);
-        connect(_httpHandler, &HttpHandler::connectInputDevice, _connectionHandler, &ConnectionHandler::initInputConnection);
+        connect(_httpHandler, &HttpHandler::connectInputDevice, this, [this](ConnectionInterface deviceName, bool checked) {
+            if(deviceName == ConnectionInterface::Gamepad) {
+                SettingsHandler::setGamepadEnabled(checked);
+                if(checked)
+                    _connectionHandler->initInputConnection(ConnectionInterface::Gamepad);
+                else
+                    _connectionHandler->disposeInputConnection(ConnectionInterface::Gamepad);
+            } else {
+                _connectionHandler->initInputConnection(deviceName);
+            }
+        });
         connect(_httpHandler, &HttpHandler::connectOutputDevice, _connectionHandler, &ConnectionHandler::initOutputConnection);
         connect(this, &XTEngine::stopAllMedia, _httpHandler, &HttpHandler::stopAllMedia);
         connect(_connectionHandler, &ConnectionHandler::connectionChange, _httpHandler, &HttpHandler::on_DeviceConnection_StateChange);
