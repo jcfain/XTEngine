@@ -44,6 +44,7 @@ signals:
     //void funscriptVREnded(QString videoPath, QString funscriptPath, qint64 duration);
     void togglePaused(bool paused);
     void sendTCode(QString tcode);
+    void pauseStateChanged(bool paused);
     void channelPositionChange(QString channel, int position, int time, ChannelTimeType timeType);
     void funscriptSearchResult(QString mediaPath, QString funscriptPath, qint64 mediaDuration);
 

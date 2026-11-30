@@ -125,8 +125,24 @@ void ConnectionHandler::inputMessageSend(QByteArray message) {
 }
 void ConnectionHandler::sendTCode(QString tcode)
 {
+    // Gateway guard: while the funscript sync is paused, suppress all motion
+    // TCode (this also covers the delayed/random-motion path that arrives here
+    // via delayTCode -> QTimer::singleShot). DSTOP is always allowed through so
+    // the device can be stopped.
+    if(m_paused.load() && tcode != "DSTOP")
+        return;
     if(!tcode.isEmpty() && m_outputConnection && m_outputConnection->isConnected())
         m_outputConnection->sendTCode(tcode);
+}
+
+void ConnectionHandler::setPaused(bool paused)
+{
+    m_paused = paused;
+}
+
+bool ConnectionHandler::isPaused() const
+{
+    return m_paused.load();
 }
 
 void ConnectionHandler::delayTCode(QString tcode, int delayMS)

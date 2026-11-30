@@ -232,6 +232,9 @@ void XTEngine::init()
     });
 
     connect(_syncHandler, &SyncHandler::sendTCode, _connectionHandler, &ConnectionHandler::sendTCode);
+    // Gate the TCode gateway on the funscript pause state so no motion (including
+    // delayed/random-motion TCode) reaches the device while paused.
+    connect(_syncHandler, &SyncHandler::pauseStateChanged, _connectionHandler, &ConnectionHandler::setPaused);
     connect(_syncHandler, &SyncHandler::funscriptLoaded, this, [this](QString funscriptPath) {
         // Generate first load moneyshot based off heatmap if not already set.
         auto funscript = _syncHandler->getFunscript();

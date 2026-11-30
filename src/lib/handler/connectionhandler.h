@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QFuture>
+#include <atomic>
 #include <QtConcurrent/QtConcurrent>
 
 #include "outputconnectionhandler.h"
@@ -46,6 +47,10 @@ public:
     void sendTCode(QString tcode);
     void delayTCode(QString tcode, int delayMS);
     void stopOutputConnection();
+    /** @brief When true, all TCode is suppressed at the gateway (except DSTOP).
+     *         Written from the main thread, read from worker/timer threads. */
+    void setPaused(bool paused);
+    bool isPaused() const;
 
     bool isOutputConnected();
     bool isInputConnected();
@@ -67,6 +72,11 @@ public:
 
 private:
     QFuture<void> _initFuture;
+
+    // Set when the funscript sync is paused. Gates the TCode gateway so no
+    // motion (including delayed/random-motion TCode) reaches the device while
+    // paused. Atomic: written on the main thread, read on worker/timer threads.
+    std::atomic<bool> m_paused{false};
 
     OutputConnectionHandler* m_outputConnection = 0;
     InputConnectionHandler* m_inputConnection = 0;
