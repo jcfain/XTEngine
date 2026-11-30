@@ -17,7 +17,7 @@ TCodeHandler::~TCodeHandler() {
 
 }
 
-QString TCodeHandler::funscriptToTCode(QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime)
+QString TCodeHandler::funscriptToTCode(QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime, bool paused)
 {
     if(actions.isEmpty())
         return nullptr;
@@ -77,12 +77,12 @@ QString TCodeHandler::funscriptToTCode(QMap<QString, std::shared_ptr<FunscriptAc
     }
     if(!tcode.isEmpty())
         tcode += " ";
-    tcode += handleMotionModifier(mainAction, actions, referenceTime);
+    tcode += handleMotionModifier(mainAction, actions, referenceTime, paused);
     // LogHandler::Debug("funscriptToTCode: "+tcode);
     return tcode;
 }
 
-QString TCodeHandler::handleMotionModifier(std::shared_ptr<FunscriptAction> mainAction, QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime)
+QString TCodeHandler::handleMotionModifier(std::shared_ptr<FunscriptAction> mainAction, QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime, bool paused)
 {
     QString tcode;
     if(SettingsHandler::getMultiplierEnabled())
@@ -104,7 +104,7 @@ QString TCodeHandler::handleMotionModifier(std::shared_ptr<FunscriptAction> main
             if (channel->MultiplierEnabled)
             {
                 multiplierEnabledTracker[channel->track] = true;
-                QString tcodeTemp = getMotionModifierTCode(channel, mainAction, actions, referenceTime);
+                QString tcodeTemp = getMotionModifierTCode(channel, mainAction, actions, referenceTime, paused);
                 if(!tcodeTemp.isEmpty())
                 {
                     if(!tcode.isEmpty())
@@ -122,7 +122,7 @@ QString TCodeHandler::handleMotionModifier(std::shared_ptr<FunscriptAction> main
     return tcode;
 }
 
-QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::shared_ptr<FunscriptAction> mainAction, QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime)
+QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::shared_ptr<FunscriptAction> mainAction, QMap<QString, std::shared_ptr<FunscriptAction>> actions, qint64 referenceTime, bool paused)
 {
     int value = -1;
     int interval = -1;
@@ -254,7 +254,10 @@ QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::share
     {
         // Delay the CURRENT destination
         int delayMS = channel->Offset * interval;
-        emit delayTCode(tcodeTemp, delayMS);
+        // Don't queue delayed random-motion while paused: the timer would fire
+        // later and drive the device even though the sync is paused.
+        if(!paused)
+            emit delayTCode(tcodeTemp, delayMS);
         // qint64 currentAt = linkedAction ? linkedAction->at : mainAction ? mainAction->at : -1;
         // if(currentAt > -1)
         //     m_delayedFunscriptActions.append({(currentAt - interval) + delayMS, tcodeTemp});
@@ -280,7 +283,8 @@ QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::share
         //     m_delayedFunscriptActions.append({(currentAt - interval) + delayMS, tcodeTemp});
         // LogHandler::Debug("channel->Offset < 0: tcodeTemp: "+tcodeTemp);
         // LogHandler::Debug("channel->Offset < 0: currentAt + delayMS "+QString::number(currentAt)+" + "+QString::number(delayMS) + " = "+QString::number(currentAt + delayMS));
-        emit delayTCode(tcodeTemp, delayMS);
+        if(!paused)
+            emit delayTCode(tcodeTemp, delayMS);
         return QString();
     }
     return tcodeTemp;

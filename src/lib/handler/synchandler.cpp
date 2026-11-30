@@ -25,9 +25,6 @@ void SyncHandler::setPause(bool paused)
         emit sendTCode("DSTOP");
     }
     emit togglePaused(_isPaused);
-    // Notify the connection handler to gate the TCode gateway. Emitted after
-    // DSTOP so the stop command reaches the device before the gate closes.
-    emit pauseStateChanged(_isPaused);
 }
 bool SyncHandler::isPaused()
 {
@@ -470,13 +467,15 @@ void SyncHandler::runSyncLoop(std::function<bool()> shouldContinue,
                 int offset = FunscriptHandler::getScriptOffSet();
                 if(useWebOffsetFallback && offset == 0)
                     offset = FunscriptHandler::getGlobalOffsetWeb();
-                QString tcode = buildChannelActions(currentTime, offset);
+                QString tcode = buildChannelActions(currentTime, offset, isPaused());
                 if(!shouldContinue())
                     break;
                 if(isPaused())
                 {
                     // Paused: buildChannelActions above keeps the UI position
                     // updating, but yield here so we don't busy-spin a core.
+                    // The paused flag is also passed into buildChannelActions so
+                    // offset/random-motion delayTCode is not queued to fire later.
                     QThread::msleep(50);
                 }
                 else if(!tcode.isEmpty())
@@ -498,7 +497,7 @@ void SyncHandler::runSyncLoop(std::function<bool()> shouldContinue,
     emit syncEnd();
 }
 qint64 actionIndexTracker = 0;
-QString SyncHandler::buildChannelActions(qint64 time, int offset)
+QString SyncHandler::buildChannelActions(qint64 time, int offset, bool paused)
 {
     QMap<QString, std::shared_ptr<FunscriptAction>> actions;
     auto loaded = m_funscriptHandler.getLoaded();
@@ -517,7 +516,7 @@ QString SyncHandler::buildChannelActions(qint64 time, int offset)
             // }
         }
     }
-    QString tcode =  _tcodeHandler->funscriptToTCode(actions, time);
+    QString tcode =  _tcodeHandler->funscriptToTCode(actions, time, paused);
     tcode += _tcodeHandler->getDelayedActions(time);
     return tcode;
 }

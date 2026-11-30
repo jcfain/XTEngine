@@ -44,7 +44,6 @@ signals:
     //void funscriptVREnded(QString videoPath, QString funscriptPath, qint64 duration);
     void togglePaused(bool paused);
     void sendTCode(QString tcode);
-    void pauseStateChanged(bool paused);
     void channelPositionChange(QString channel, int position, int time, ChannelTimeType timeType);
     void funscriptSearchResult(QString mediaPath, QString funscriptPath, qint64 mediaDuration);
 
@@ -127,7 +126,7 @@ private:
     // FunscriptHandler* createFunscriptHandler(QString channel, QString funscript);
     // FunscriptHandler* createFunscriptHandler(QString channel, QByteArray funscript);
 
-    QString buildChannelActions(qint64 time, int offset = 0);
+    QString buildChannelActions(qint64 time, int offset = 0, bool paused = false);
 
     // Shared worker loop for the media and input-device funscript sync paths.
     // The two public entry points (syncOtherMediaFunscript /
