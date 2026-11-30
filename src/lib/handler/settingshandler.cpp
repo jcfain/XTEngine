@@ -417,7 +417,9 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
     //     m_tcodeCommands.insert(command.id, command);
     // }
 
-    _gamepadSpeed = _liveGamepadSpeed = settingsToLoadFrom->value("gamepadSpeed", 1000).toInt();
+    _gamepadSpeed = settingsToLoadFrom->value("gamepadSpeed", 1000).toInt();
+    _gamepadSpeed = _gamepadSpeed == 0 ? 1000 : _gamepadSpeed;
+    _liveGamepadSpeed = _gamepadSpeed;
 
     _gamepadSpeedStep = settingsToLoadFrom->value("gamepadSpeedStep", 500).toInt();
     _xRangeStep = settingsToLoadFrom->value("xRangeStep", 50).toInt();

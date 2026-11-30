@@ -4,6 +4,12 @@
 #include "../lookup/GamepadAxisNames.h"
 #include "settingshandler.h"
 
+// Minimum interval between TCode emissions. The run-loop polls at 1ms, so without
+// this a held/moving axis emits ~1000 TCodes/sec and floods the device's UDP
+// queue (firmware logs "UDP queue full"). 20ms (50Hz) keeps motion smooth while
+// staying well within what the receiver can drain.
+static const int TCODE_THROTTLE_MS = 20;
+
 GamepadHandler::GamepadHandler(QObject *parent):
     QThread(parent)
 {
@@ -97,6 +103,7 @@ void GamepadHandler::run()
     XTimer leftAxisButtonTimer;
     XTimer centerTimer;
     XTimer guideTimer;
+    XTimer tcodeTimer;
 
     while(!_stop)
     {
@@ -126,9 +133,10 @@ void GamepadHandler::run()
             executeAction(gamepadAxisName.Guide, _gamepad->buttonGuide(), channelValues, mediaActions, guideTimer);
 
             QString currentTCode = _tcodeFactory->formatTCode(&channelValues);
-            if (lastTCode != currentTCode)
+            if (lastTCode != currentTCode && tcodeTimer.remainingTime() <= 0)
             {
                 lastTCode = currentTCode;
+                tcodeTimer.init(TCODE_THROTTLE_MS);
                 emit emitTCode(currentTCode);
             }
         }
