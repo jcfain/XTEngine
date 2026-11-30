@@ -2,6 +2,7 @@
 #define GAMEPADHANDLER_H
 
 #include "QGamepad"
+#include <atomic>
 #include "../tool/tcodefactory.h"
 #include "../lookup/MediaActions.h"
 #include "../tool/xtimer.h"
@@ -46,7 +47,9 @@ private:
 
     XTimer listenForInputTimer;
     int _waitTimeout = 0;
-    bool _stop = false;
+    // Atomic: written by the main thread (init/disposeInternal) and read by the
+    // run() worker thread in the poll-loop condition without a lock.
+    std::atomic<bool> _stop{false};
     bool _isConnected = false;
     double _deadzone = 0.2;
     bool _listeningForInput = false;

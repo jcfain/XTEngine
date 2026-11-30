@@ -1,5 +1,6 @@
 #include "gamepadhandler.h"
 
+#include <QElapsedTimer>
 #include "loghandler.h"
 #include "../lookup/GamepadAxisNames.h"
 #include "settingshandler.h"
@@ -29,7 +30,7 @@ void GamepadHandler::init()
 {
     _stop = false;
     emit connectionChange({ConnectionDirection::Input, ConnectionInterface::Gamepad, ConnectionStatus::Connecting, "Connecting..."});
-    connect(QGamepadManager::instance(), &QGamepadManager::connectedGamepadsChanged, this, &GamepadHandler::connectedGamepadsChanged);
+    connect(QGamepadManager::instance(), &QGamepadManager::connectedGamepadsChanged, this, &GamepadHandler::connectedGamepadsChanged, Qt::UniqueConnection);
     connectedGamepadsChanged();
 }
 
@@ -103,7 +104,7 @@ void GamepadHandler::run()
     XTimer leftAxisButtonTimer;
     XTimer centerTimer;
     XTimer guideTimer;
-    XTimer tcodeTimer;
+    QElapsedTimer tcodeThrottle;
 
     while(!_stop)
     {
@@ -133,10 +134,10 @@ void GamepadHandler::run()
             executeAction(gamepadAxisName.Guide, _gamepad->buttonGuide(), channelValues, mediaActions, guideTimer);
 
             QString currentTCode = _tcodeFactory->formatTCode(&channelValues);
-            if (lastTCode != currentTCode && tcodeTimer.remainingTime() <= 0)
+            if (lastTCode != currentTCode && tcodeThrottle.elapsed() >= TCODE_THROTTLE_MS)
             {
                 lastTCode = currentTCode;
-                tcodeTimer.init(TCODE_THROTTLE_MS);
+                tcodeThrottle.restart();
                 emit emitTCode(currentTCode);
             }
         }
