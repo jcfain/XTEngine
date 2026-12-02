@@ -327,14 +327,17 @@ void  WebSocketHandler::sendDeviceConnectionStatus(ConnectionChangedSignal statu
         sendCommand("inputDeviceStatus", messageJson, client);
     }
 }
-void  WebSocketHandler::sendUpdateThumb(QString id, QString thumb, QString errorMessage, bool animated)
+void  WebSocketHandler::sendUpdateThumb(QString id, QString thumb, QString errorMessage, bool animated, qint64 thumbVersion)
 {
     QString messageJson;
     QString animatedJson = QString(animated ? ", \"animated\": true" : ", \"animated\": false");
+    // Persistent cache-bust version (thumb file mtime) so the client's ?v=
+    // URL survives a full page refresh. Omitted when 0 (error/loading thumbs).
+    QString versionJson = thumbVersion > 0 ? QString(", \"thumbVersion\": %1").arg(thumbVersion) : QString();
     if(errorMessage.isEmpty())
-        messageJson = "{ \"id\": \""+id+"\", \"thumb\": \""+thumb+"\""+animatedJson+"}";
+        messageJson = "{ \"id\": \""+id+"\", \"thumb\": \""+thumb+"\""+animatedJson+versionJson+"}";
     else
-        messageJson = "{ \"id\": \""+id+"\", \"thumb\": \""+thumb+"\", \"errorMessage\": \""+errorMessage+"\""+animatedJson+"}";
+        messageJson = "{ \"id\": \""+id+"\", \"thumb\": \""+thumb+"\", \"errorMessage\": \""+errorMessage+"\""+animatedJson+versionJson+"}";
     sendCommand("updateThumb", messageJson);
 }
 

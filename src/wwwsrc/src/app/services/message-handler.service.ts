@@ -11,7 +11,7 @@ interface SettingChanged {key: string, value: any};
 interface StatusOutput {message: string, percentage:number};
 interface TagsChange {allTags: string[], smartTags:string[], userTags: string[]};
 interface ChannelsPositionChange { channel: string, position: number, time: number, timeType: ChannelTimeType };
-interface ThumbUpdate {id: string, thumb: string, errorMessage?: string };
+interface ThumbUpdate {id: string, thumb: string, errorMessage?: string, thumbVersion?: number };
 interface MediaItemUpdate {item: MediaItem, roles:number[]};
 interface SettingsBackupUpdate {message: string, path:string, success: boolean};
 

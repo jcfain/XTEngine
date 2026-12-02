@@ -4,4 +4,4 @@
 // player UI can show which build is running (lets you verify the latest
 // deploy actually loaded).
 export const WEB_VERSION = 'v0.7.0';
-export const BUILD_VERSION = '2026-11-28 18:36';
+export const BUILD_VERSION = '2026-12-02 01:23';

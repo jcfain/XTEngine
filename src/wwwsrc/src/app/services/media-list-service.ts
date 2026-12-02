@@ -168,7 +168,10 @@ export class MediaListService {
             item.relativeThumb = '/thumb/' + message.thumb;
             item.thumbState = message.errorMessage ? ThumbState.Error : ThumbState.Ready;
             item.thumbFileExists = !message.errorMessage;
-            item.thumbVersion = Date.now();
+            // Prefer the server's persistent version (thumb file mtime) so the
+            // ?v= cache-bust survives a full page refresh; fall back to
+            // Date.now() for servers that don't send it.
+            item.thumbVersion = message.thumbVersion ? message.thumbVersion : Date.now();
             item.animatedThumb = !message.errorMessage && !!message.animated;
         }
     }

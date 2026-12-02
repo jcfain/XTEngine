@@ -125,6 +125,9 @@ private:
     QJsonObject createMediaObject(const LibraryListItem27& libraryListItem, QString hostAddress);
     void rebuildMediaListCache();
     void invalidateMediaListCache();
+    // Persistent cache-bust version for a thumb file (mtime + size tie-breaker).
+    // 0 = no version (e.g. "://..." resource thumbs).
+    qint64 thumbFileVersion(const QString &thumbFile);
     QJsonObject createDeoObject(const LibraryListItem27& libraryListItem, QString hostAddress);
     QJsonObject createHeresphereObject(const LibraryListItem27&  libraryListItem, QString hostAddress);
     QJsonObject createSelectedChannels();

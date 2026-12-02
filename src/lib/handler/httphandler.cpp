@@ -224,9 +224,12 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
     connect(_mediaLibraryHandler, &MediaLibraryHandler::saveThumbError, this, [this](LibraryListItem27 item, QString error) {_webSocketHandler->sendUpdateThumb(item.ID, ERROR_IMAGE, error);});
     connect(_mediaLibraryHandler, &MediaLibraryHandler::saveNewThumb, this, [this](LibraryListItem27 item, QString thumbFile) {
         QString relativeThumb;
+        // Same persistent version as the media list, so the live update and a
+        // post-refresh load use the same (cache-busted) URL.
+        qint64 thumbVersion = thumbFileVersion(thumbFile);
         if(thumbFile.startsWith(SettingsHandler::getSelectedThumbsDir())) {
             relativeThumb = thumbFile.replace(SettingsHandler::getSelectedThumbsDir(), "");
-            _webSocketHandler->sendUpdateThumb(item.ID, relativeThumb, QString(), item.animatedThumb);
+            _webSocketHandler->sendUpdateThumb(item.ID, relativeThumb, QString(), item.animatedThumb, thumbVersion);
             return;
         }
         auto selectLibraryPaths = SettingsHandler::mediaLibrarySettings->get(LibraryType::MAIN);
@@ -237,7 +240,7 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
                 break;
             }
         }
-        _webSocketHandler->sendUpdateThumb(item.ID, relativeThumb, QString(), item.animatedThumb);
+        _webSocketHandler->sendUpdateThumb(item.ID, relativeThumb, QString(), item.animatedThumb, thumbVersion);
     });
     connect(_mediaLibraryHandler, &MediaLibraryHandler::itemUpdated, this, [this](int index, QVector<int> roles) {
         if(_mediaLibraryHandler->isLibraryProcessing() || index < 0)
@@ -1160,6 +1163,18 @@ void HttpHandler::invalidateMediaListCache()
     m_mediaListDirty = true;
 }
 
+qint64 HttpHandler::thumbFileVersion(const QString &thumbFile)
+{
+    // Cache-bust version for a thumb file: its mtime (ms) with the file size
+    // as a tie-breaker, so a regenerated thumb always gets a new <img> URL
+    // (and a new proxy cache key) even on filesystems with coarse mtime
+    // resolution. 0 = no version (e.g. "://..." resource thumbs).
+    QFileInfo info(thumbFile);
+    if(!info.exists())
+        return 0;
+    return info.lastModified().toMSecsSinceEpoch() * 1000 + (info.size() % 1000);
+}
+
 QJsonObject HttpHandler::createMediaObject(const LibraryListItem27& item, QString hostAddress)
 {
     //VideoFormat videoFormat;
@@ -1206,6 +1221,13 @@ QJsonObject HttpHandler::createMediaObject(const LibraryListItem27& item, QStrin
     object["playing"] = false;
     object["managedThumb"] = item.managedThumb;
     object["animatedThumb"] = item.animatedThumb;
+    // Persistent cache-bust version for the thumb <img> src (see
+    // thumbFileVersion). The client falls back to a session-only Date.now()
+    // when this is absent, which is lost on a full page refresh and lets
+    // proxies (e.g. nginx) serve a stale thumb under the unversioned URL.
+    qint64 thumbVersion = thumbFileVersion(item.thumbFile);
+    if(thumbVersion > 0)
+        object["thumbVersion"] = thumbVersion;
     // Metadata
 
     QJsonObject metadata = LibraryListItemMetaData258::toJson(item.metadata);
