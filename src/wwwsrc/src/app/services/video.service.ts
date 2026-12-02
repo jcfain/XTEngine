@@ -7,6 +7,7 @@ import { MediaItem, XTPWebMediaState } from '../models/interfaces';
 import { LocalSettingsService } from './local-settings.service';
 import { HttpClient } from '@angular/common/http';
 import { MessageHandlerService } from './message-handler.service';
+import { getMediaThumbPath } from '../utils/utils';
 
 @Injectable({
   providedIn: 'root'
@@ -212,7 +213,9 @@ export class VideoService {
     // Setup video source
     this.setVideoSource('/media' + item.relativePath);
     // this.setVideoTitle(item.name);
-    this.setPoster('/thumb/' + item.relativeThumb);
+    // Versioned (cache-busted) animated thumb - the browser may show only the
+    // first frame of an animated poster, but the URL is always the current one.
+    this.setPoster(getMediaThumbPath(item));
     this.loadVideo();
     this.showVideo();
 

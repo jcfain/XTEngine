@@ -1437,10 +1437,38 @@ QHttpServerResponse HttpHandler::handleThumbFile(const QHttpServerRequest &reque
         return QHttpServerResponse(QHttpServerResponse::StatusCode::Forbidden);
     }
 
-    // "static=1" requests a static (first frame) version of animated thumbs
-    // (GIF/WebP) so the web front-end can show them un-animated until hover.
+    // A static (first frame) version of animated thumbs (GIF/WebP) is requested
+    // with a "/static" path suffix - in the path, not the query, so proxies
+    // that strip the query string still cache it under a distinct key. The
+    // legacy "?static=1" query is honored too.
+    const bool staticPath = thumbName.endsWith("/static");
+    if(staticPath)
+        thumbName.chop(7);
     const QUrlQuery query(request.url().query());
-    const bool staticFrame = query.hasQueryItem("static") && query.queryItemValue("static") == "1";
+    const bool staticFrame = staticPath || (query.hasQueryItem("static") && query.queryItemValue("static") == "1");
+
+    // A leading all-digit segment is the client's cache-bust version (the thumb
+    // file's mtime). It is a cache key only and is never validated - the server
+    // serves the current file. >= 12 digits so numeric directory names can't
+    // collide (server versions are 16 digits, Date.now() fallbacks 13).
+    if(!thumbName.startsWith(":"))
+    {
+        int slash = thumbName.indexOf('/');
+        if(slash >= 12)
+        {
+            bool allDigits = true;
+            for(int i = 0; i < slash; i++)
+            {
+                if(!thumbName[i].isDigit())
+                {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if(allDigits)
+                thumbName.remove(0, slash + 1);
+        }
+    }
 
     QString thumbToSend;
     if(thumbName.startsWith(":"))

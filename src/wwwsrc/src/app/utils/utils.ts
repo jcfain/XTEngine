@@ -1,14 +1,18 @@
 import { MediaItem } from "../models/interfaces";
 import { ThumbState } from "../models/enums";
 
-// Thumb <img> src for a media item, resolved from its thumb state. Shared by
-// the media list and the video suggestions panel. "static=1" asks the server
-// for a static (first frame) version of animated thumbs - only applied to the
-// real thumb paths (the loading/error placeholders are already static).
+// Thumb <img> src for a media item, resolved from its thumb state. The single
+// source of truth for thumb URLs - shared by the media list, the video
+// suggestions panel, the video poster and the XR media wall. The cache-bust
+// version and the "static" (first frame) flag live in the path - not the query
+// string - so they're part of the proxy cache key even for caches that strip
+// the query (e.g. nginx proxy_cache_key $uri). "static" asks the server for a
+// static (first frame) version of animated thumbs so the web front-end can
+// show them un-animated until hover.
 export function getMediaThumbPath(item: MediaItem, staticFrame = false): string {
     const thumbFile = "/thumb/";
-    const cacheBust = item.thumbVersion ? `?v=${item.thumbVersion}` : "";
-    const staticParam = staticFrame ? (item.thumbVersion ? "&static=1" : "?static=1") : "";
+    const version = item.thumbVersion ? `${item.thumbVersion}/` : "";
+    const staticSuffix = staticFrame ? "/static" : "";
     switch (item.thumbState) {
         case ThumbState.Waiting:
             return thumbFile + item.thumbFileLoading;
@@ -17,11 +21,11 @@ export function getMediaThumbPath(item: MediaItem, staticFrame = false): string 
         case ThumbState.Loading:
             return thumbFile + item.thumbFileLoadingCurrent;
         case ThumbState.Ready:
-            return thumbFile + item.relativeThumb + cacheBust + staticParam;
+            return thumbFile + version + item.relativeThumb + staticSuffix;
         case ThumbState.Unknown:
             return thumbFile + item.thumbFileUnknown;
         default:
-            return thumbFile + item.relativeThumb + cacheBust + staticParam;
+            return thumbFile + version + item.relativeThumb + staticSuffix;
     }
 }
 

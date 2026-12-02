@@ -7,27 +7,11 @@
 import * as THREE from 'three';
 import { Panel, Button3D, Slider3D, ComboBox3D, makeLabel, makeFaceTexture, makeTitleMesh } from './xr-ui';
 import { MediaItem, ChannelModel } from '../../models/interfaces';
-import { ThumbState } from '../../models/enums';
-import { getChannelColor } from '../../utils/utils';
+import { getChannelColor, getMediaThumbPath } from '../../utils/utils';
 
 // Same thumbnail resolution rules as the web media list.
 export function getThumbPath(item: MediaItem): string {
-    const thumbFile = '/thumb/';
-    const cacheBust = item.thumbVersion ? `?v=${item.thumbVersion}` : '';
-    switch (item.thumbState) {
-        case ThumbState.Waiting:
-            return thumbFile + item.thumbFileLoading;
-        case ThumbState.Error:
-            return thumbFile + item.thumbFileError;
-        case ThumbState.Loading:
-            return thumbFile + item.thumbFileLoadingCurrent;
-        case ThumbState.Ready:
-            return thumbFile + item.relativeThumb + cacheBust;
-        case ThumbState.Unknown:
-            return thumbFile + item.thumbFileUnknown;
-        default:
-            return thumbFile + item.relativeThumb + cacheBust;
-    }
+    return getMediaThumbPath(item);
 }
 
 // Grid of media thumbnails. Point + trigger plays the item.
