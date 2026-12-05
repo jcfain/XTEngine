@@ -31,13 +31,14 @@ jobs:
           repository: jcfain/XTPlayer
           ref: Development
           path: xtplayer
-      - name: Install runtime deps (GStreamer for Qt Multimedia, gssapi for Qt Network, GL for Qt Gui)
+      - name: Install runtime deps (GStreamer for Qt Multimedia, gssapi for Qt Network, GL for Qt Gui, Pulse for Qt Multimedia audio)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libgssapi-krb5-2 \
             libgstreamer1.0-0 gstreamer1.0-plugins-base \
-            libgl1-mesa-dev
+            libgl1-mesa-dev \
+            libpulse0
       - name: Cache Qt
         uses: actions/cache@v4
         with:
