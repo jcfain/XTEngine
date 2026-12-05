@@ -43,20 +43,26 @@ jobs:
         uses: actions/cache@v4
         with:
           path: qt6
-          # QtTest ships inside the qtbase package - only qtmultimedia is an
-          # addon. Bump the key if the module set changes.
-          key: qt-${{ env.QT_VERSION }}-Linux-x64-tests-qtmultimedia
-      - name: Install Qt (base + qtmultimedia)
+          # QtTest ships inside the qtbase package. qtimageformats provides
+          # the WebP plugin (base Qt only ships gif/ico/jpeg) - the
+          # first-frame tests need it to decode the animated.webp fixture.
+          # Bump the key if the module set changes.
+          key: qt-${{ env.QT_VERSION }}-Linux-x64-tests-qtmultimedia-qtimageformats
+      - name: Install Qt (base + qtmultimedia + qtimageformats)
         env:
           QT_OS_DIR: linux_x64
           QT_ARCH: linux_gcc_64
           QT_DIR: ${{ github.workspace }}/qt6
-          QT_MODULES: 'qtmultimedia'
+          QT_MODULES: 'qtmultimedia qtimageformats'
         run: bash xtplayer/helper_scripts/install-qt.sh
       - name: Build + run unit tests
         # Export PATH inside the run block (NOT in step env): $PATH in an
         # env: value does not expand the existing PATH, which strips
         # /usr/bin from PATH and breaks even `bash` itself.
+        # QT_LOGGING_RULES: the tests never create media objects, so silence
+        # Qt Multimedia's audio backend probe (pipewire is not installed).
+        env:
+          QT_LOGGING_RULES: 'qt.multimedia.symbolsresolver=false'
         run: |
           export PATH="${GITHUB_WORKSPACE}/qt6/bin:$PATH"
           bash src/tests/run_tests.sh
