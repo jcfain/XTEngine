@@ -1,5 +1,6 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, OnDestroy } from '@angular/core';
 import { AlertService, AlertLevel, AlertMessage } from '../../services/alert.service';
+import { Subscription } from 'rxjs';
 
 @Component({
     selector: 'app-alerts',
@@ -8,7 +9,7 @@ import { AlertService, AlertLevel, AlertMessage } from '../../services/alert.ser
     changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './alerts.component.css'
 })
-export class AlertsComponent {
+export class AlertsComponent implements OnDestroy {
     readonly AlertLevel = AlertLevel;
     alerts: AlertMessage[] = [];
 
@@ -19,8 +20,14 @@ export class AlertsComponent {
         [AlertLevel.Error]: 'Error'
     };
 
+    private subscription: Subscription;
+
     constructor(private alertService: AlertService) {
-        this.alertService.alerts$.subscribe(alerts => this.alerts = alerts);
+        this.subscription = this.alertService.alerts$.subscribe(alerts => this.alerts = alerts);
+    }
+
+    ngOnDestroy(): void {
+        this.subscription.unsubscribe();
     }
 
     levelName(level: AlertLevel): string {

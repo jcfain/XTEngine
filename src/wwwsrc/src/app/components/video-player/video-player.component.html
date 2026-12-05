@@ -2,7 +2,7 @@
   class="video-container"
   [class.video-container-visible]="videoVisible"
   [class.video-container-fullscreen]="isFullScreen"
-  [class.hide-cursor]="videoVisible && !controlsVisible && !mediaSheetVisible"
+  [class.hide-cursor]="videoVisible && !controlsVisible && !mediaSheetVisible && !confirmDialogOpen && !alertsVisible"
   (mousemove)="showControls()"
   (mouseleave)="hideControls()"
   (fullscreenchange)="onFullScreenChange()"
@@ -12,6 +12,14 @@
   (touchstart)="onVideoTouchStart($event)"
   (touchmove)="onVideoTouchMove($event)"
   (touchend)="onVideoTouchEnd($event)">
+  <!-- Alerts + confirm dialog: rendered only while full screen. In normal
+       mode the app level instances (app.component.html) render them; in
+       full screen the full screen element only paints its own subtree, so
+       the app level copies are invisible and this instance takes over. -->
+  @if (isFullScreen) {
+    <app-alerts></app-alerts>
+    <app-confirm-dialog></app-confirm-dialog>
+  }
   <video playsinline
     autoplay
     #videoNode

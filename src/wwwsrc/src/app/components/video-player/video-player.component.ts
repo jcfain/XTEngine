@@ -19,10 +19,22 @@ import { SettingsService } from '../../services/settings.service';
 import { SettingsComponent } from '../settings/settings.component';
 import { AppMenuService } from '../../services/app-menu.service';
 import { DeviceConnectionService } from '../../services/device-connection.service';
+import { AlertsComponent } from '../alerts/alerts.component';
+import { ConfirmDialogComponent } from '../confirm-dialog/confirm-dialog.component';
+import { AlertService } from '../../services/alert.service';
 
 @Component({
     selector: 'app-video-player',
-    imports: [FormsModule, MediaItemPropertiesComponent, MediaItemAltScriptsComponent, ScriptStatusComponent, MotionProfilesComponent, SettingsComponent],
+    imports: [
+      FormsModule, 
+      MediaItemPropertiesComponent, 
+      MediaItemAltScriptsComponent, 
+      ScriptStatusComponent, 
+      MotionProfilesComponent, 
+      SettingsComponent,
+      AlertsComponent,
+      ConfirmDialogComponent
+    ],
     templateUrl: './video-player.component.html',
     changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './video-player.component.css',
@@ -86,10 +98,11 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private pendingClickTimer: any = null;
   private m_motionProfilesOpen = false;
   // Settings modal (rendered inside the video container so it also shows in
-  // full screen). mediaLoaded mirrors the old app-level gate: the modal
+  // full screen). 
+  settingsOpen = false;
+  // mediaLoaded mirrors the old app-level gate: the modal
   // binds to the server settings, which are only fetched once the media list
   // has loaded.
-  settingsOpen = false;
   mediaLoaded = false;
   get inputDeviceConnected() {
     return this.deviceConnectionService.selectedInputConnected;
@@ -129,6 +142,11 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   // so the cursor must stay visible while it is open even though the
   // controls are hidden (see the .hide-cursor binding in the template).
   mediaSheetVisible = false;
+  // Dialog overlay state (from AlertService): while a confirm dialog or a
+  // toast is open the cursor must stay visible (see the .hide-cursor
+  // binding in the template).
+  confirmDialogOpen = false;
+  alertsVisible = false;
   private deviceIsPaused = false;
   private heatmapRafId: number | null = null;
   private bottomControlsState: { el: HTMLElement | null; observer: ResizeObserver | null } = { el: null, observer: null };
@@ -146,7 +164,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     private sanitizer: DomSanitizer,
     private ngZone: NgZone,
     private appMenuService: AppMenuService,
-    private settingsService: SettingsService
+    private settingsService: SettingsService,
+    private alertService: AlertService
   ) {
     this.subscriptions.push(
       this.serverService.serverChannels$.subscribe(settings => {
@@ -240,7 +259,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         if (v && this.settingsOpen) {
           this.appMenuService.openAppSettings();
         }
-      })
+      }),
+      this.alertService.confirmDialog$.subscribe(d => this.confirmDialogOpen = d !== null),
+      this.alertService.alerts$.subscribe(a => this.alertsVisible = a.length > 0)
     );
   }
 
@@ -509,10 +530,11 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   // control's own touchstart handler.
   private touchOnControls = false;
 
-  // Gestures that start on the player controls (buttons, sliders) are left to
-  // the controls - they must not drive the sheet.
+  // Gestures that start on the player controls (buttons, sliders) or on the
+  // dialog overlays (confirm dialog / toasts) are left alone - they must not
+  // drive the sheet, toggle the controls, or seek the video.
   private isOnControls(target: EventTarget | null): boolean {
-    return !!(target as HTMLElement | null)?.closest?.('.video-controls');
+    return !!(target as HTMLElement | null)?.closest?.('.video-controls, .confirm-dialog, .alerts-container');
   }
 
   // The media list's scroll element. The "down" (close) gesture only fires when

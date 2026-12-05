@@ -1,6 +1,7 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ChangeDetectionStrategy, OnDestroy } from '@angular/core';
 import { AlertService, ConfirmDialogData } from '../../services/alert.service';
 import { ClickStopPropagation } from '../../directives/stop-propegation';
+import { Subscription } from 'rxjs';
 
 /**
  * Renders the blocking confirm dialog driven by AlertService.confirm().
@@ -15,11 +16,17 @@ import { ClickStopPropagation } from '../../directives/stop-propegation';
     changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './confirm-dialog.component.css'
 })
-export class ConfirmDialogComponent {
+export class ConfirmDialogComponent implements OnDestroy {
     dialog: ConfirmDialogData | null = null;
 
+    private subscription: Subscription;
+
     constructor(private alertService: AlertService) {
-        this.alertService.confirmDialog$.subscribe(dialog => this.dialog = dialog);
+        this.subscription = this.alertService.confirmDialog$.subscribe(dialog => this.dialog = dialog);
+    }
+
+    ngOnDestroy(): void {
+        this.subscription.unsubscribe();
     }
 
     confirm(): void {

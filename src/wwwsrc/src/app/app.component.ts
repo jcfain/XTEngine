@@ -19,7 +19,7 @@ import { ConfirmDialogComponent } from './components/confirm-dialog/confirm-dial
 import { WebsocketService } from './services/websocket.service';
 import { MessageHandlerService } from './services/message-handler.service';
 import { AlertService } from './services/alert.service';
-import { AuthResult, ConnectionStatus } from './models/enums';
+import { AuthResult } from './models/enums';
 import { KeyboardService } from './services/keyboard.service';
 import { AppStateService } from './services/app-state.service';
 import { ConnectionStateService, ConnectionState } from './services/connection-state.service';
