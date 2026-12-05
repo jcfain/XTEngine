@@ -52,6 +52,9 @@ jobs:
           QT_MODULES: 'qtmultimedia'
         run: bash xtplayer/helper_scripts/install-qt.sh
       - name: Build + run unit tests
-        env:
-          PATH: ${{ github.workspace }}/qt6/bin:$PATH
-        run: bash src/tests/run_tests.sh
+        # Export PATH inside the run block (NOT in step env): $PATH in an
+        # env: value does not expand the existing PATH, which strips
+        # /usr/bin from PATH and breaks even `bash` itself.
+        run: |
+          export PATH="${GITHUB_WORKSPACE}/qt6/bin:$PATH"
+          bash src/tests/run_tests.sh
