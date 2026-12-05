@@ -1,0 +1,57 @@
+# =============================================================================
+# XTEngine — unit tests
+#
+# Builds and runs the standalone Qt Test suite (src/tests/XTEngineTests.pro).
+# The test app compiles the library sources directly - no FFmpeg, no full
+# engine build - so it finishes in a couple of minutes on one runner.
+#
+# Runs on every push to Development/main so engine-only changes get a
+# correctness signal (the XTPlayer nightly only builds when XTPlayer moves).
+# =============================================================================
+name: Tests
+
+on:
+  push:
+    branches: [Development, main]
+  pull_request:
+  workflow_dispatch: {}
+
+jobs:
+  unit:
+    name: XTEngine unit tests
+    runs-on: ubuntu-24.04
+    env:
+      QT_VERSION: '6.12.0'
+    steps:
+      - uses: actions/checkout@v4
+      # The Qt installer lives in the XTPlayer repo (single source of truth).
+      - name: Fetch Qt install script
+        uses: actions/checkout@v4
+        with:
+          repository: jcfain/XTPlayer
+          ref: Development
+          path: xtplayer
+      - name: Install runtime deps (GStreamer for Qt Multimedia, gssapi for Qt Network)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgssapi-krb5-2 \
+            libgstreamer1.0-0 gstreamer1.0-plugins-base
+      - name: Cache Qt
+        uses: actions/cache@v4
+        with:
+          path: qt6
+          # QtTest ships inside the qtbase package - only qtmultimedia is an
+          # addon. Bump the key if the module set changes.
+          key: qt-${{ env.QT_VERSION }}-Linux-x64-tests-qtmultimedia
+      - name: Install Qt (base + qtmultimedia)
+        env:
+          QT_OS_DIR: linux_x64
+          QT_ARCH: linux_gcc_64
+          QT_DIR: ${{ github.workspace }}/qt6
+          QT_MODULES: 'qtmultimedia'
+        run: bash xtplayer/helper_scripts/install-qt.sh
+      - name: Build + run unit tests
+        env:
+          PATH: ${{ github.workspace }}/qt6/bin:$PATH
+        run: bash src/tests/run_tests.sh
