@@ -23,6 +23,7 @@
 #include "t_migration.h"
 #include "t_mediaformat.h"
 #include "t_settingshandler.h"
+#include "t_transcoder.h"
 
 int main(int argc, char *argv[])
 {
@@ -75,5 +76,7 @@ int main(int argc, char *argv[])
     exitCode |= QTest::qExec(&mediaFormatTests, argc, argv);
     T_SettingsHandler settingsHandlerTests;
     exitCode |= QTest::qExec(&settingsHandlerTests, argc, argv);
+    T_Transcoder transcoderTests;
+    exitCode |= QTest::qExec(&transcoderTests, argc, argv);
     return exitCode;
 }

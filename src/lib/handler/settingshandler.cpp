@@ -3432,6 +3432,17 @@ void SettingsHandler::setHTTPChunkSizeMB(double value)
     changeSetting(SettingKeys::httpChunkSizeMB, value);
 }
 
+void SettingsHandler::setWebTranscoding(bool value)
+{
+    changeSetting(SettingKeys::webTranscoding, value);
+}
+
+bool SettingsHandler::getWebTranscoding()
+{
+    QMutexLocker locker(&mutex);
+    return getSetting(SettingKeys::webTranscoding).toBool();
+}
+
 int SettingsHandler::getHTTPPort()
 {
     return _httpPort;

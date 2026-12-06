@@ -65,6 +65,10 @@ public:
     void handleExpireSession(const QHttpServerRequest &req, QHttpServerResponder &responder);
     void handleLogout(const QHttpServerRequest &req, QHttpServerResponder &responder);
     QFuture<QHttpServerResponse> handleVideoStream(const QHttpServerRequest &req);
+    // Live H.264/AAC transcode of a library item for browsers that cannot play
+    // the source codec. Streams the ffmpeg output as a chunked response, so the
+    // responder is moved into a shared_ptr and used after this returns.
+    void handleTranscodeStream(const QHttpServerRequest &req, QHttpServerResponder &&responder);
     void handleMediaList(const QHttpServerRequest &req, QHttpServerResponder &responder);
     QHttpServerResponse handleThumbFile(const QHttpServerRequest &req);
     void handleFunscriptFile(const QHttpServerRequest &req, QHttpServerResponder &responder);

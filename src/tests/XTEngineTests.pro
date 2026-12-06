@@ -67,9 +67,11 @@ SOURCES += \
     t_migration.cpp \
     t_mediaformat.cpp \
     t_settingshandler.cpp \
+    t_transcoder.cpp \
     stubs.cpp \
     ../lib/tool/imagefactory.cpp \
     ../lib/tool/mediaformat.cpp \
+    ../lib/tool/transcoder.cpp \
     ../lib/handler/funscripthandler.cpp \
     ../lib/handler/tcodehandler.cpp \
     ../lib/handler/settingshandler.cpp \
@@ -112,6 +114,7 @@ HEADERS += \
     t_migration.h \
     t_mediaformat.h \
     t_settingshandler.h \
+    t_transcoder.h \
     ../lib/handler/funscripthandler.h \
     ../lib/handler/tcodehandler.h \
     ../lib/handler/settingshandler.h \

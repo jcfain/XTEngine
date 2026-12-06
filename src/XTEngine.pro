@@ -81,6 +81,7 @@ SOURCES += \
     lib/tool/simplecrypt.cpp \
     lib/tool/tcodefactory.cpp \
     lib/tool/thumbextractor.cpp \
+    lib/tool/transcoder.cpp \
     lib/tool/xmath.cpp \
     lib/tool/xtimer.cpp \
     xtengine.cpp
@@ -162,6 +163,7 @@ HEADERS += \
     lib/tool/string-util.h \
     lib/tool/tcodefactory.h \
     lib/tool/thumbextractor.h \
+    lib/tool/transcoder.h \
     lib/tool/videoformat.h \
     lib/tool/xmath.h \
     lib/tool/xnetwork.h \

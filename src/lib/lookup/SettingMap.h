@@ -77,6 +77,7 @@ struct SettingKeys {
     static inline const QString disableTCodeValidation = "disableTCodeValidation";
     static inline const QString useDTRAndRTS = "useDTRAndRTS";
     static inline const QString httpChunkSizeMB = "httpChunkSizeMB";
+    static inline const QString webTranscoding = "webTranscoding";
     static inline const QString playbackRateStep = "playbackRateStep";
     static inline const QString disableAutoThumbGeneration = "disableAutoThumbGeneration";
     static inline const QString enableMediaManagement = "enableMediaManagement";
@@ -177,6 +178,7 @@ public:
         {SettingProfile::System, SettingGroups::tcode, SettingKeys::disableTCodeValidation, FormControlTypes::Checkbox, true, "Disable TCode validation", "Disable the D1 validation when connecting to a tcode device.", false, false},
         {SettingProfile::System, SettingGroups::serial, SettingKeys::useDTRAndRTS, FormControlTypes::Checkbox, false, "Disable serial RTS/DTS", "Disable serial RTS/DTS when connecting via serial.", false, false},
         {SettingProfile::System, SettingGroups::web, SettingKeys::httpChunkSizeMB, FormControlTypes::Double, 26.214400, "Media streaming chunk size", "The chunk sise the web browser should ask for when steaming media.", true, false},
+        {SettingProfile::System, SettingGroups::web, SettingKeys::webTranscoding, FormControlTypes::Checkbox, true, "Server-side transcoding", "When a browser cannot play a video's codec (e.g. HEVC video or DTS audio), transcode it to H.264/AAC on the server. Requires the bundled ffmpeg (XTPlayer codec pack).", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::playbackRateStep, FormControlTypes::Double, 0.01, "Playback rate step", "The amount to change the playback rate by when using gamepad or input scroller.", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::videoIncrement, FormControlTypes::Int, 10, "Video seek increment", "The number of seconds to seek forward (double click/tap the right side of the video) or backward (left side).", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::disableAutoThumbGeneration, FormControlTypes::Checkbox, false, "Disable automatic thumb generation", "If checked, when a new media item has been found, no thumb will be automattically generated. Manual generation will still be attemped..", false, false},

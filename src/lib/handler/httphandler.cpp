@@ -2,6 +2,8 @@
 #include <QUuid>
 #include <QNetworkCookie>
 #include <QUrlQuery>
+#include <memory>
+#include "../tool/transcoder.h"
 #include "../tool/imagefactory.h"
 #include "settingshandler.h"
 #include "funscripthandler.h"
@@ -409,6 +411,9 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
     _server->route("/settings", QHttpServerRequest::Method::Get, this, &HttpHandler::handleSettings);
     _server->route("/exported", QHttpServerRequest::Method::Get, this, &HttpHandler::handleExportedList);
     _server->route("^/media/(.*\\.(("+extensions+")$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleVideoStream);
+    // Live transcode fallback (see handleTranscodeStream). Same extension
+    // set as /media so only real media paths reach the ffmpeg spawn.
+    _server->route("^/transcode/(.*\\.(("+extensions+")$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleTranscodeStream);
     _server->route("^/media/(.*\\.(("+SettingsHandler::getSubtitleExtensions().join("|")+")$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleSubtitle);
     _server->route("^/exported/(.*\\.((json)$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleDownloadExported);
     _server->route("^/media$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleMediaList);
@@ -1828,6 +1833,73 @@ QFuture<QHttpServerResponse> HttpHandler::handleVideoStream(const QHttpServerReq
         }
     }, match, requestHeaders);
     return future;
+}
+
+void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttpServerResponder &&responder)
+{
+    if(!isAuthenticated(request)) {
+        responder.write(QHttpServerResponse::StatusCode::Forbidden);
+        return;
+    }
+
+    if(!SettingsHandler::getWebTranscoding()) {
+        responder.write(QHttpServerResponse::StatusCode::NotImplemented);
+        return;
+    }
+
+    if(!Transcoder::isAvailable()) {
+        LogHandler::Error("Transcode requested but no ffmpeg binary was found (XTPlayer codec pack not installed?).");
+        responder.write(QHttpServerResponse::StatusCode::NotImplemented);
+        return;
+    }
+
+    QString parameter = getURL(request);
+    QString apiStr("/transcode/");
+    QString mediaName = parameter.replace(parameter.indexOf(apiStr), apiStr.size(), "");
+    if(mediaName.contains("../"))
+    {
+        responder.write(QHttpServerResponse::StatusCode::Forbidden);
+        return;
+    }
+    LibraryListItem27* libraryItem = _mediaLibraryHandler->findItemByPartialMediaPath(mediaName);
+    if(!libraryItem) {
+        LogHandler::Error(QString("Transcode: media item not found (%1)").arg(mediaName));
+        responder.write(QHttpServerResponse::StatusCode::NotFound);
+        return;
+    }
+    QString filename = libraryItem->path;
+    if(!QFile::exists(filename)) {
+        LogHandler::Error(QString("Transcode: file does not exist (%1)").arg(filename));
+        responder.write(QHttpServerResponse::StatusCode::NotFound);
+        return;
+    }
+
+    // The encoded data is streamed from the ffmpeg child process long after this
+    // handler returns, so the (move-only) responder has to outlive the call.
+    // Hand it to a shared_ptr that the process callbacks capture.
+    auto res = std::make_shared<QHttpServerResponder>(std::move(responder));
+
+    QHttpHeaders headers;
+    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp4");
+    headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    res->writeBeginChunked(headers, QHttpServerResponse::StatusCode::Ok);
+
+    Transcoder::startTranscode(filename, this,
+        [res](QByteArray data) {
+            if(res->isResponseCanceled())
+                return;
+            res->writeChunk(data);
+        },
+        [res, filename](int exitCode, QProcess::ExitStatus status) {
+            if(res->isResponseCanceled())
+                return;
+            if(status != QProcess::NormalExit || exitCode != 0)
+                LogHandler::Warn(QString("Transcode of %1 ended with exit code %2").arg(filename).arg(exitCode));
+            res->writeEndChunked(QByteArray());
+        },
+        [res]() {
+            return res->isResponseCanceled();
+        });
 }
 
 

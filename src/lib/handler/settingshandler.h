@@ -386,6 +386,8 @@ public:
     static void setHTTPChunkSize(qint64 value);
     static double getHTTPChunkSizeMB();
     static void setHTTPChunkSizeMB(double value);
+    static bool getWebTranscoding();
+    static void setWebTranscoding(bool value);
     static int getHTTPPort();
     static void setHTTPPort(int value);
     static int getWebSocketPort();

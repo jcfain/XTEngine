@@ -59,6 +59,15 @@ export class VideoService {
   // no user gesture) is not blocked by the pop-up blocker.
   private externalPlayerWindow: Window | null = null;
   private isMuted = false;
+  // Server-side transcode fallback state. When the browser cannot decode a
+  // file's codec (e.g. HEVC video or DTS audio) the <video> element fires an
+  // error instead of playing; the same item is then retried once through the
+  // server's H.264/AAC transcoder (/transcode/<path>, see
+  // HttpHandler::handleTranscodeStream). transcodeFallbackAttempted makes sure
+  // the fallback is only tried once per item so a failing transcode cannot
+  // loop, and transcodeFallbackHandler lets the listener be removed again.
+  private transcodeFallbackAttempted = false;
+  private transcodeFallbackHandler: (() => void) | null = null;
 
   constructor(
     private http: HttpClient,
@@ -210,8 +219,12 @@ export class VideoService {
       return;
     }
 
-    // Setup video source
+    // Setup video source. If the browser cannot play this file's codec (HEVC
+    // video, DTS audio, ...) the element fires `error`; attachTranscodeFallback
+    // then retries the same item through the server-side H.264/AAC transcoder.
+    this.transcodeFallbackAttempted = false;
     this.setVideoSource('/media' + item.relativePath);
+    this.attachTranscodeFallback(item);
     // this.setVideoTitle(item.name);
     // Versioned (cache-busted) animated thumb - the browser may show only the
     // first frame of an animated poster, but the URL is always the current one.
@@ -483,6 +496,60 @@ export class VideoService {
     }
   }
 
+  /**
+   * URL of the server-side H.264/AAC transcode of `item`. Same relative path as
+   * the /media URL, so the server resolves it through the media library exactly
+   * like the direct URL (see HttpHandler::handleTranscodeStream).
+   */
+  getTranscodeUrl(item: MediaItem): string {
+    return '/transcode' + item.relativePath;
+  }
+
+  /**
+   * Retries `item` through the server transcoder when the browser cannot play
+   * its codec. The <video> element fires `error` when the source cannot be
+   * decoded; the fallback swaps in the /transcode URL once and reloads.
+   *
+   * The listener goes on BOTH the <video> element and its <source> child: with
+   * <source> children the spec fires `error` at the source element (it does not
+   * bubble), while a bare src failure reports on the video element. Listening
+   * to both covers every browser.
+   */
+  private attachTranscodeFallback(item: MediaItem): void {
+    const video = this.videoNode;
+    if (!video) {
+      return;
+    }
+    this.detachTranscodeFallback();
+    const onError = () => {
+      this.detachTranscodeFallback();
+      if (this.transcodeFallbackAttempted) {
+        return;
+      }
+      this.transcodeFallbackAttempted = true;
+      console.warn('[VideoService] cannot play "' + item.name + '" in this browser; retrying via the server transcoder.');
+      this.setVideoSource(this.getTranscodeUrl(item));
+      this.loadVideo();
+    };
+    this.transcodeFallbackHandler = onError;
+    video.addEventListener('error', onError);
+    const source = video.querySelector('source');
+    if (source) {
+      source.addEventListener('error', onError);
+    }
+  }
+
+  private detachTranscodeFallback(): void {
+    if (this.transcodeFallbackHandler) {
+      if (this.videoNode) {
+        this.videoNode.removeEventListener('error', this.transcodeFallbackHandler);
+        this.videoNode.querySelectorAll('source').forEach(s =>
+          s.removeEventListener('error', this.transcodeFallbackHandler!));
+      }
+    }
+    this.transcodeFallbackHandler = null;
+  }
+
   removeVideoSource(): void {
     if (this.videoNode) {
       const source = this.videoNode.querySelector('source');
@@ -490,6 +557,7 @@ export class VideoService {
         this.videoNode.removeChild(source);
       }
     }
+    this.detachTranscodeFallback();
   }
 
   setVideoTitle(title: string): void {

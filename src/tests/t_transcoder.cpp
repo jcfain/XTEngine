@@ -1,0 +1,103 @@
+#include "t_transcoder.h"
+
+#include <QFileInfo>
+#include <QTest>
+
+#include "lib/tool/transcoder.h"
+
+namespace {
+// Index of `flag` in `args`, or -1 when it is not present.
+int indexOf(const QStringList& args, const QString& flag)
+{
+    return args.indexOf(flag);
+}
+
+// Value that follows `flag` in `args`, or an empty string when the flag is
+// missing or is the last argument.
+QString valueAfter(const QStringList& args, const QString& flag)
+{
+    const int i = args.indexOf(flag);
+    if (i < 0 || i + 1 >= args.size())
+        return QString();
+    return args.at(i + 1);
+}
+} // namespace
+
+void T_Transcoder::buildTranscodeArgsProducesBrowserSafeH264AacFmp4()
+{
+    const QString input = "/media/library/video.mkv";
+    const QStringList args = Transcoder::buildTranscodeArgs(input);
+
+    // The input has to be passed through untouched.
+    QVERIFY(indexOf(args, "-i") >= 0);
+    QCOMPARE(valueAfter(args, "-i"), input);
+
+    // Video: H.264 via libx264, the portable software encoder that is always in
+    // the codec pack, at a pixel format every browser accepts.
+    QCOMPARE(valueAfter(args, "-c:v"), QString("libx264"));
+    QCOMPARE(valueAfter(args, "-pix_fmt"), QString("yuv420p"));
+
+    // Audio: AAC, which is what makes DTS / other exotic audio playable.
+    QCOMPARE(valueAfter(args, "-c:a"), QString("aac"));
+
+    // Fragmented MP4 that can be written to a pipe: no seek-back, so it works
+    // without a second pass over the file.
+    QCOMPARE(valueAfter(args, "-movflags"), QString("frag_keyframe+empty_moov+default_base_moof"));
+    QCOMPARE(valueAfter(args, "-f"), QString("mp4"));
+
+    // Output goes to stdout so it can be piped straight into the HTTP response.
+    QVERIFY(args.contains("pipe:1"));
+
+    // Both the first video stream and (optionally) the first audio stream are
+    // mapped, so a video without an audio track still transcodes.
+    QVERIFY(args.contains("-map"));
+    QVERIFY(args.contains("0:v:0"));
+    QVERIFY(args.contains("0:a:0?"));
+}
+
+void T_Transcoder::buildTranscodeArgsHandlesPathsWithSpaces()
+{
+    // A single argument per value: QProcess passes the list to execvp, so a
+    // path containing spaces must stay ONE element and never be split.
+    const QString input = "/media/My Library/some video (2024).mkv";
+    const QStringList args = Transcoder::buildTranscodeArgs(input);
+
+    QCOMPARE(valueAfter(args, "-i"), input);
+    // The input must not appear anywhere else (e.g. spliced into another flag).
+    QCOMPARE(args.count(input), 1);
+}
+
+void T_Transcoder::buildTranscodeArgsHasNoStrayArguments()
+{
+    const QStringList args = Transcoder::buildTranscodeArgs("/media/a.mkv");
+
+    // Never read from stdin: the server must not hand the child the user's
+    // terminal / service stdin.
+    QVERIFY(args.contains("-nostdin"));
+    // Keep the banner and progress noise off stdout, where it would corrupt the
+    // MP4 stream.
+    QVERIFY(args.contains("-hide_banner"));
+    QCOMPARE(valueAfter(args, "-loglevel"), QString("error"));
+    // No program name in the list (that is the first argument to start()).
+    QVERIFY(!args.contains("ffmpeg"));
+    // Every argument is non-empty.
+    for (const QString& arg : args) {
+        QVERIFY2(!arg.isEmpty(), qPrintable("empty argument in " + args.join(' ')));
+    }
+}
+
+void T_Transcoder::ffmpegLookupIsSelfConsistent()
+{
+    // The lookup is host dependent (the binary may or may not be installed), so
+    // only assert that it is well behaved and that the two entry points agree.
+    const QString path = Transcoder::findFFmpegPath();
+    if (path.isEmpty()) {
+        QVERIFY(!Transcoder::isAvailable());
+    } else {
+        QVERIFY(Transcoder::isAvailable());
+        QVERIFY(QFileInfo(path).isFile());
+        QVERIFY(QFileInfo(path).isExecutable());
+    }
+    // Repeated lookups are cached and must keep returning the same value.
+    QCOMPARE(Transcoder::findFFmpegPath(), path);
+}
