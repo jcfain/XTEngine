@@ -531,6 +531,7 @@ export class MainControlPanel extends Panel {
 // tab's content is visible. New settings are added as new tabs via addTab().
 export interface SettingsCallbacks {
     onTogglePassthrough: () => void;
+    onToggleDirectVideo: () => void;
     onStereoStrength: (value: number) => void;
     onResetStereo: () => void;
     onClearSettings: () => void;
@@ -549,6 +550,7 @@ export interface SettingsCallbacks {
 export class SettingsPanel extends Panel {
     private tabs: { id: string; label: string; content: THREE.Group; button: Button3D }[] = [];
     private passthroughButton: Button3D;
+    private directVideoButton: Button3D;
     readonly stereoSlider: Slider3D;
     private skyboxSliders: { name: string; label: THREE.Mesh; slider: Slider3D; last: number }[] = [];
 
@@ -558,9 +560,16 @@ export class SettingsPanel extends Panel {
         // --- Display tab ---
         const display = new THREE.Group();
         this.passthroughButton = new Button3D('Passthrough', 0.6, 0.14);
-        this.passthroughButton.position.set(0, 0.35, 0);
+        this.passthroughButton.position.set(-0.7, 0.35, 0);
         this.passthroughButton.onClick = cb.onTogglePassthrough;
         display.add(this.passthroughButton);
+
+        // Direct WebXR video (VideoTexture) vs the canvas-copy fallback. Only
+        // affects mono clips; stereo always uses the canvas path.
+        this.directVideoButton = new Button3D('Direct video', 0.6, 0.14);
+        this.directVideoButton.position.set(0.7, 0.35, 0);
+        this.directVideoButton.onClick = cb.onToggleDirectVideo;
+        display.add(this.directVideoButton);
 
         const stereoLabel = makeLabel('3D Depth', 0.8, 0.09, '#9fb0d0', 0.65);
         stereoLabel.position.set(-0.35, 0.05, 0);
@@ -674,6 +683,10 @@ export class SettingsPanel extends Panel {
 
     setPassthroughActive(active: boolean): void {
         this.passthroughButton.setActive(active);
+    }
+
+    setDirectVideoActive(active: boolean): void {
+        this.directVideoButton.setActive(active);
     }
 
     // Update the Skybox tab sliders + value labels from the current angles

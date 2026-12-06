@@ -1,4 +1,5 @@
 import { Component, ElementRef, EventEmitter, OnDestroy, OnInit, Output, ChangeDetectionStrategy } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { AuthService } from '../../services/auth.service';
 import { ServerService } from '../../services/server.service';
 import { XrPlayerService } from '../xr-player/xr-player.service';
@@ -34,6 +35,11 @@ export class AppMenuComponent implements OnInit, OnDestroy {
   private isAuthenticated = false;
   private authEnabled: boolean | undefined = true;
   private isFullScreen = false;
+  // Every service subscription is registered here so ngOnDestroy can detach
+  // it. AuthService / ServerService / XrPlayerService / VideoService are
+  // providedIn:'root' singletons that OUTLIVE this component; unmanaged
+  // subscriptions leak and let a destroyed menu keep mutating state.
+  private sub = new Subscription();
 
   constructor(
     private elementRef: ElementRef<HTMLElement>,
@@ -43,14 +49,14 @@ export class AppMenuComponent implements OnInit, OnDestroy {
     private appMenuService: AppMenuService,
     private videoService: VideoService
   ) {
-    this.authService.isAuthenticated$.subscribe(v => {
+    this.sub.add(this.authService.isAuthenticated$.subscribe(v => {
       this.isAuthenticated = v;
-    });
-    this.serverService.remoteUserSettings$.subscribe(v => {
+    }));
+    this.sub.add(this.serverService.remoteUserSettings$.subscribe(v => {
       this.authEnabled = v?.hasWebPass;
-    });
-    this.xrService.supported$.subscribe(v => this.xrPlayerEnabled = v);
-    this.videoService.isFullScreen$.subscribe(v => this.isFullScreen = v);
+    }));
+    this.sub.add(this.xrService.supported$.subscribe(v => this.xrPlayerEnabled = v));
+    this.sub.add(this.videoService.isFullScreen$.subscribe(v => this.isFullScreen = v));
   }
 
   ngOnInit(): void {
@@ -59,6 +65,7 @@ export class AppMenuComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     document.removeEventListener('click', this.onDocumentClick);
+    this.sub.unsubscribe();
   }
 
   // Close the dropdown when clicking anywhere outside of it.

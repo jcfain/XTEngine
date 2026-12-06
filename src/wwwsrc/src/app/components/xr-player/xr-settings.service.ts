@@ -28,21 +28,31 @@ export class XrSettingsService {
     private passthroughSubject = new BehaviorSubject<boolean>(this.passthroughDefault);
     passthrough$: Observable<boolean> = this.passthroughSubject.asObservable();
 
+    // Direct WebXR video: when true, mono videos render via a THREE.VideoTexture
+    // (no per-frame canvas copy) - faster and higher quality on runtimes that
+    // support it (e.g. SteamFrame v5.0). Falls back to the canvas-copy path for
+    // stereo clips and on runtimes where the VideoTexture stays black.
+    readonly directVideoDefault = false;
+    private directVideoKey = 'xtpXrDirectVideo';
+    private directVideoSubject = new BehaviorSubject<boolean>(this.directVideoDefault);
+    directVideo$: Observable<boolean> = this.directVideoSubject.asObservable();
+
     readonly stereoStrengthDefault = 1.0;
     private stereoStrengthKey = 'xtpXrStereoStrength';
     private stereoStrengthSubject = new BehaviorSubject<number>(this.stereoStrengthDefault);
     stereoStrength$: Observable<number> = this.stereoStrengthSubject.asObservable();
 
     readonly layoutDefault: XrPanelLayout = {};
-    // Bumped to v3: the default panel layout changed (controls panel pulled
-    // closer/lower, 2D screen moved nearer, help panel brought in front). The
-    // new key discards any stale saved layout so the new defaults apply.
-    private layoutKey = 'xtpXrLayout.v3';
+    // Bumped to v4: the default panel layout changed (panels moved back to a
+    // 6.0m arc, controls/help to 5.0m, 2D screen to 5.5m). The new key
+    // discards any stale saved layout so the new defaults apply.
+    private layoutKey = 'xtpXrLayout.v4';
     private layoutSubject = new BehaviorSubject<XrPanelLayout>(this.layoutDefault);
     layout$: Observable<XrPanelLayout> = this.layoutSubject.asObservable();
 
     constructor() {
         this.passthroughSubject.next(this.getFromLocalStorage(this.passthroughKey, this.passthroughDefault));
+        this.directVideoSubject.next(this.getFromLocalStorage(this.directVideoKey, this.directVideoDefault));
         this.stereoStrengthSubject.next(this.getFromLocalStorage(this.stereoStrengthKey, this.stereoStrengthDefault));
         this.layoutSubject.next(this.getFromLocalStorage(this.layoutKey, this.layoutDefault));
     }
@@ -50,6 +60,11 @@ export class XrSettingsService {
     setPassthrough(value: boolean): void {
         this.setToLocalStorage(this.passthroughKey, value);
         this.passthroughSubject.next(value);
+    }
+
+    setDirectVideo(value: boolean): void {
+        this.setToLocalStorage(this.directVideoKey, value);
+        this.directVideoSubject.next(value);
     }
 
     setStereoStrength(value: number): void {
@@ -67,9 +82,11 @@ export class XrSettingsService {
     // settings (LocalSettingsService) are completely untouched.
     resetXrSettings(): void {
         window.localStorage.removeItem(this.passthroughKey);
+        window.localStorage.removeItem(this.directVideoKey);
         window.localStorage.removeItem(this.stereoStrengthKey);
         window.localStorage.removeItem(this.layoutKey);
         this.passthroughSubject.next(this.passthroughDefault);
+        this.directVideoSubject.next(this.directVideoDefault);
         this.stereoStrengthSubject.next(this.stereoStrengthDefault);
         this.layoutSubject.next(this.layoutDefault);
     }

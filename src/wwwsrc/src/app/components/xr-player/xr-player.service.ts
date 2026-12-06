@@ -125,6 +125,9 @@ export class XrPlayerService implements OnDestroy {
     // color passthrough (the room) shows through.
     private passthroughAvailable = false;
     private passthroughEnabled = false;
+    // Direct WebXR video (VideoTexture, no canvas copy). Only used for mono
+    // clips; stereo always uses the canvas-copy path. See setupVideoMeshes.
+    private directVideo = false;
     private envFog: THREE.Fog | null = null;
     // 3D depth strength: 1 = full parallax. Below 1 each eye is blended
     // toward the mono center (less 3D, no image shift). Above 1 the two
@@ -153,10 +156,19 @@ export class XrPlayerService implements OnDestroy {
     // One-shot guard so the "video not decoding" diagnostic (below) is only
     // surfaced once per clip, not every XR frame.
     private videoDiagShown = false;
+    // Timer for the one-shot "codec likely unsupported" diagnostic (set in
+    // startVideo): fires a few seconds after playback starts and, if the
+    // element still reports 0x0 with no error event, surfaces a codec message -
+    // the silent no-decode case the video 'error' listener can't catch.
+    private codecDiagTimer: number | null = null;
     // The Quest's XR render path does not upload VideoTextures (the screen
     // stays black while the element plays fine). Copying frames to a 2D
     // canvas and uploading a CanvasTexture works reliably.
     private videoTexture: THREE.CanvasTexture | null = null;
+    // Direct WebXR video texture (VideoTexture) for the "Direct video" mode.
+    // Samples the <video> element each frame with no CPU copy - faster and
+    // higher quality on runtimes that support it (e.g. SteamFrame v5.0).
+    private videoDirectTexture: THREE.VideoTexture | null = null;
     private videoCopyCanvas: HTMLCanvasElement | null = null;
     private videoCopyCtx: CanvasRenderingContext2D | null = null;
     private lastVideoCopy = 0;
@@ -217,6 +229,16 @@ export class XrPlayerService implements OnDestroy {
     private hudSubText = '';
     private statusText = '';
     private lastHudDraw = 0;
+    // Count of swallowed XR render-loop errors. A throwing frame skips the HUD
+    // update AND renderer.render(), so without this counter the failure looks
+    // like a silent freeze; surfacing the count on the status line makes a
+    // per-frame throw visible on the headset.
+    private renderErrors = 0;
+    // Re-entrancy guard for enterVR(): a second Enter VR press while a session
+    // is still being requested/attached (or is already active) would reset the
+    // status line to "Requesting..." mid-launch and race two requestSession()
+    // calls. Ignore the extra press.
+    private enteringVR = false;
 
     // Non-VR preview look-around
     private previewYaw = 0;
@@ -370,7 +392,7 @@ export class XrPlayerService implements OnDestroy {
         if (this.supported$.value) {
             // Non-transient: this is the build/version confirmation the
             // user checks before putting on the headset - it must stay.
-            this.setStatus('Ready [v52]. Put on your headset and press Enter VR.', false);
+            this.setStatus('Ready [v63]. Put on your headset and press Enter VR.', false);
         } else {
             this.setStatus('WebXR immersive-vr is not supported on this device/browser. ' +
                 'The page must be served over HTTPS (or localhost).', false);
@@ -429,14 +451,14 @@ export class XrPlayerService implements OnDestroy {
     private buildHud(): void {
         const canvas = document.createElement('canvas');
         canvas.width = 1280;
-        canvas.height = 128;
+        canvas.height = 320;
         const ctx = canvas.getContext('2d')!;
         const texture = new THREE.CanvasTexture(canvas);
         const hud = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.8, 0.08),
+            new THREE.PlaneGeometry(1.1, 0.275),
             new THREE.MeshBasicMaterial({ map: texture })
         );
-        hud.position.set(0, -0.35, -1);
+        hud.position.set(0, -0.45, -1.2);
         hud.renderOrder = 999;
         // Start hidden: drawHud() shows it only while a message is active,
         // so a cleared/transient status leaves no opaque bar in view.
@@ -457,25 +479,56 @@ export class XrPlayerService implements OnDestroy {
         // is empty, so a cleared/transient status leaves no dark bar in view.
         if (this.hudMesh) this.hudMesh.visible = hasText;
         if (!hasText) return;
+        const W = 1280, H = 320;
         ctx.fillStyle = '#05070d';
-        ctx.fillRect(0, 0, 1280, 128);
-        ctx.font = '40px sans-serif';
+        ctx.fillRect(0, 0, W, H);
+        ctx.font = '34px sans-serif';
         ctx.textBaseline = 'middle';
+        const maxW = W - 32;
+        const lineH = 46;
+        let y = 38;
         ctx.fillStyle = '#7fd4ff';
-        let line1 = this.hudText;
-        while (line1.length > 2 && ctx.measureText(line1).width > 1240) {
-            line1 = line1.slice(0, -1);
+        for (const line of this.wrapText(ctx, this.hudText, maxW, 4)) {
+            ctx.fillText(line, 16, y);
+            y += lineH;
         }
-        ctx.fillText(line1, 16, 34);
         if (this.hudSubText) {
             ctx.fillStyle = '#9fd47f';
-            let line2 = this.hudSubText;
-            while (line2.length > 2 && ctx.measureText(line2).width > 1240) {
-                line2 = line2.slice(0, -1);
+            for (const line of this.wrapText(ctx, this.hudSubText, maxW, 2)) {
+                ctx.fillText(line, 16, y);
+                y += lineH;
             }
-            ctx.fillText(line2, 16, 94);
         }
         if (this.hudTexture) this.hudTexture.needsUpdate = true;
+    }
+
+    // Word-wrap a string to fit maxWidth, up to maxLines. If the text needs
+    // more lines than allowed, the last line is truncated with an ellipsis so
+    // the HUD never overflows its canvas.
+    private wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+        const words = text.split(' ');
+        const lines: string[] = [];
+        let current = '';
+        for (const word of words) {
+            const test = current ? current + ' ' + word : word;
+            if (ctx.measureText(test).width <= maxWidth || !current) {
+                current = test;
+            } else {
+                lines.push(current);
+                current = word;
+            }
+        }
+        if (current) lines.push(current);
+        if (lines.length > maxLines) {
+            const kept = lines.slice(0, maxLines);
+            let last = kept[maxLines - 1];
+            while (last.length > 1 && ctx.measureText(last + '…').width > maxWidth) {
+                last = last.slice(0, -1);
+            }
+            kept[maxLines - 1] = last + '…';
+            return kept;
+        }
+        return lines;
     }
 
     private buildVideo(): void {
@@ -485,15 +538,37 @@ export class XrPlayerService implements OnDestroy {
         const video = document.createElement('video');
         video.playsInline = true;
         video.autoplay = true;
-        // Keep the element IN the DOM (small but real): the Quest compositor
-        // does not produce frames for detached or 1px videos, so the texture
-        // copy stays black. 64x36px at full opacity is visually negligible
-        // but forces real frame production.
+        // Keep the element IN the DOM and at a REAL size: some XR compositors
+        // (Quest, and SteamFrame's Chromium) do not produce frames for tiny or
+        // detached videos, so the texture stays black. 640x360px at full opacity
+        // is large enough to force frame production on every platform; it sits
+        // at the bottom-left and is invisible in VR (the XR layer covers the
+        // page). The CSS size does not affect the copy quality - drawImage uses
+        // the element's native videoWidth/videoHeight.
         video.style.cssText =
-            'position:fixed;left:0;bottom:0;width:64px;height:36px;' +
+            'position:fixed;left:0;bottom:0;width:640px;height:360px;' +
             'opacity:1;pointer-events:none;';
         document.body.appendChild(video);
         this.videoEl = video;
+
+        // Direct WebXR video texture (used when "Direct video" is enabled and
+        // the clip is mono). It samples the element each frame with no CPU
+        // copy. Created once and reused; the element's src changes per clip.
+        this.videoDirectTexture = new THREE.VideoTexture(video);
+        this.videoDirectTexture.colorSpace = THREE.SRGBColorSpace;
+        this.videoDirectTexture.generateMipmaps = false;
+        this.videoDirectTexture.minFilter = THREE.LinearFilter;
+        this.videoDirectTexture.magFilter = THREE.LinearFilter;
+
+        // Keep VideoService's play/pause state in sync with THIS element. The
+        // video-player component wires (play)/(pause) on the PAGE's <video>,
+        // but the XR player uses its own element - without these the service's
+        // isPlaying never becomes true, which also gates the render-loop
+        // diagnostics and the stalled-decoder recovery (both keyed on
+        // videoService.isPlaying). onPlay()/onPause() also post the media state
+        // to the backend, matching the page player's behaviour.
+        video.addEventListener('play', () => this.videoService.onPlay());
+        video.addEventListener('pause', () => this.videoService.onPause());
 
         video.addEventListener('timeupdate', () => {
             if (!video.duration) return;
@@ -527,15 +602,15 @@ export class XrPlayerService implements OnDestroy {
                 '. This headset/browser may not support the clip\'s codec.', false);
         });
 
-        // Video screen (regular media). Placed BEHIND the panel arc (radius
-        // 5.0) so the wide 2D plane never sits in front of and occludes the
-        // control panel / other panels. Pulled closer to 4.5m so the 2D video
-        // feels nearer; the help panel sits just in front of it (radius 4.2).
+        // Video screen (regular media). Placed BEHIND the help panel (radius
+        // 5.0) and the 6.0 panel arc so the wide 2D plane never sits in front
+        // of and occludes the panels. Pulled back to 5.5m so the 2D video sits
+        // behind the help panel (radius 5.0).
         const screen = new THREE.Mesh(
             new THREE.PlaneGeometry(4.2, 2.36),
             new THREE.MeshBasicMaterial({ color: 0x000000 })
         );
-        screen.position.set(0, 1.6, -4.5);
+        screen.position.set(0, 1.6, -5.5);
         screen.visible = false;
         this.videoScreen = screen;
         this.worldRoot.add(screen);
@@ -579,7 +654,7 @@ export class XrPlayerService implements OnDestroy {
             new THREE.PlaneGeometry(4.35, 2.5),
             new THREE.MeshBasicMaterial({ color: 0x05070d })
         );
-        frame.position.set(0, 1.6, -4.51);
+        frame.position.set(0, 1.6, -5.51);
         frame.visible = false;
         this.videoFrame = frame;
         this.worldRoot.add(frame);
@@ -587,12 +662,18 @@ export class XrPlayerService implements OnDestroy {
         // Sphere for equirect (180/360) and fisheye media. The equirect path
         // uses a basic material; the fisheye path swaps in a shader material
         // (see setupVideoMeshes).
-        this.videoSphereMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+        this.videoSphereMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, fog: false });
         const sphere = new THREE.Mesh(
             new THREE.SphereGeometry(12, 60, 40),
             this.videoSphereMaterial
         );
         sphere.visible = false;
+        // The sphere surrounds the camera (radius 12, camera inside). Some
+        // WebGL implementations (notably SteamFrame's Chromium) incorrectly
+        // frustum-cull a large object the camera is inside, which made the 3D
+        // video invisible while the 2D plane worked. Disable culling so the
+        // skybox always renders.
+        sphere.frustumCulled = false;
         this.videoSphere = sphere;
         // Fisheye shader (equidistant fisheye -> equirectangular). DeoVR fisheye
         // files are pre-lens-corrected to a clean equidistant fisheye in
@@ -600,6 +681,7 @@ export class XrPlayerService implements OnDestroy {
         // mapping with the FOV from the file-name flag (uThetaMax).
         this.videoFisheyeMaterial = new THREE.ShaderMaterial({
             side: THREE.BackSide,
+            fog: false,
             uniforms: {
                 'uMap': { value: this.videoTexture },
                 'uThetaMax': { value: 90 * Math.PI / 180 }
@@ -692,46 +774,47 @@ export class XrPlayerService implements OnDestroy {
             onPin: () => this.togglePin(),
             onExit: () => this.exitVR()
         });
-        // Default panel layout: every panel sits on the SAME arc (radius 5.0m)
+        // Default panel layout: every panel sits on the SAME arc (radius 6.0m)
         // around the user, all at eye height and facing the user (aligned to
         // the skybox). The left-to-right order is preserved from the previous
         // layout: TCode, Media, Controls, Help, Settings, Script, Profiles.
         // The wide arc keeps the (wide) panels from overlapping each other.
-        // The controls panel is pulled closer (radius 4.0) and lowered (y 1.3)
+        // The controls panel is pulled closer (radius 5.0) and lowered (y 1.3)
         // so it sits "under" / in front of the media wall as the primary
         // interaction surface.
-        this.placeOnArc(this.mainPanel, -25, 4.0, 1.3);
+        this.placeOnArc(this.mainPanel, -25, 5.0, 1.3);
         // Hidden until button 4 is pressed (no auto-show, no idle timeout).
         this.mainPanel.visible = false;
         this.worldRoot.add(this.mainPanel);
         this.panels.push(this.mainPanel);
 
         this.mediaWall = new MediaWallPanel(item => this.startVideo(item));
-        this.placeOnArc(this.mediaWall, -55, 5.0, 1.5);
+        this.placeOnArc(this.mediaWall, -55, 6.0, 1.5);
         this.worldRoot.add(this.mediaWall);
         this.panels.push(this.mediaWall);
 
         this.scriptPanel = new ScriptStatusPanel();
-        this.placeOnArc(this.scriptPanel, 55, 5.0, 1.5);
+        this.placeOnArc(this.scriptPanel, 55, 6.0, 1.5);
         this.scriptPanel.visible = false;
         this.worldRoot.add(this.scriptPanel);
         this.panels.push(this.scriptPanel);
 
         this.profilesPanel = new MotionProfilesPanel(profile => this.selectProfile(profile));
-        this.placeOnArc(this.profilesPanel, 75, 5.0, 1.5);
+        this.placeOnArc(this.profilesPanel, 75, 6.0, 1.5);
         this.profilesPanel.visible = false;
         this.worldRoot.add(this.profilesPanel);
         this.panels.push(this.profilesPanel);
 
         this.tcodePanel = new TCodePanel(command =>
             this.websocketService.sendTCode(command));
-        this.placeOnArc(this.tcodePanel, -80, 5.0, 1.5);
+        this.placeOnArc(this.tcodePanel, -80, 6.0, 1.5);
         this.tcodePanel.visible = false;
         this.worldRoot.add(this.tcodePanel);
         this.panels.push(this.tcodePanel);
 
         this.settingsPanel = new SettingsPanel({
             onTogglePassthrough: () => this.togglePassthrough(),
+            onToggleDirectVideo: () => this.toggleDirectVideo(),
             onStereoStrength: (v) => this.setStereoStrength(v),
             onResetStereo: () => this.setStereoStrength(1.0),
             onClearSettings: () => this.showClearSettingsDialog(),
@@ -746,17 +829,17 @@ export class XrPlayerService implements OnDestroy {
             onSide: (v) => { this.camSway = -v; },
             onResetPosition: () => { this.camZoom = 0; this.camHeave = 0; this.camSway = 0; }
         });
-        this.placeOnArc(this.settingsPanel, 25, 5.0, 1.5);
+        this.placeOnArc(this.settingsPanel, 25, 6.0, 1.5);
         this.settingsPanel.visible = false;
         this.worldRoot.add(this.settingsPanel);
         this.panels.push(this.settingsPanel);
 
         // Help panel: the controller instructions. Hidden by default; open it
         // from the control panel's Help toggle, closed with its Close button.
-        // Placed at radius 4.2 (z=-4.2) so it sits slightly IN FRONT of the 2D
-        // video screen (z=-4.5) and is never hidden behind it.
+        // Placed at radius 5.0 (in front of the 6.0 panel arc, behind the 2D
+        // video screen at 5.5) so it is never hidden behind the video.
         this.helpPanel = new HelpPanel(() => this.closeHelp());
-        this.placeOnArc(this.helpPanel, 0, 4.2, 1.5);
+        this.placeOnArc(this.helpPanel, 0, 5.0, 1.5);
         this.helpPanel.visible = false;
         this.worldRoot.add(this.helpPanel);
         this.panels.push(this.helpPanel);
@@ -804,33 +887,59 @@ export class XrPlayerService implements OnDestroy {
     // ---- Session lifecycle -------------------------------------------------
 
     async enterVR(): Promise<void> {
-        if (!this.renderer || !navigator.xr) return;
+        if (!this.renderer || !navigator.xr) {
+            this.setStatus('Enter VR unavailable: ' +
+                (!this.renderer ? 'renderer not initialized.' : 'WebXR (navigator.xr) not present.'),
+                false);
+            return;
+        }
+        // Re-entrancy guard: ignore a second Enter VR press while a session is
+        // already being requested/attached or is active. Without this a double
+        // press resets the status line to "Requesting..." mid-launch and races
+        // two requestSession() calls (a status-stall race).
+        if (this.enteringVR || this.renderer.xr.isPresenting) {
+            return;
+        }
+        this.enteringVR = true;
         const xr = navigator.xr;
         let session: XRSession;
         // Prefer immersive-ar: it exposes the headset's color passthrough so
         // the "Passthrough" toggle can reveal the room. Fall back to
-        // immersive-vr (opaque) where AR isn't available - passthrough is
-        // then unavailable and the background stays black.
+        // immersive-vr (opaque) where AR isn't available - passthrough is then
+        // unavailable and the background stays black. (Requesting immersive-vr
+        // first was tried as a launch-bug fix: it did not help and it dropped
+        // passthrough, so this is back to AR-first.)
         const requestSession = (mode: XRSessionMode) => xr.requestSession(mode, {
             // dom-overlay keeps the status line readable inside the
             // headset (the only way to surface errors in VR).
             optionalFeatures: ['local-floor', 'bounded-floor', 'dom-overlay'],
             domOverlay: { root: this.overlayRoot ?? document.body }
         });
+        // Step-by-step status: inside the headset the status line is the only
+        // visible channel, so if a launch fails the line shows exactly how far
+        // it got (which request hung or failed) instead of a silent black screen.
+        this.setStatus('Requesting immersive-ar session...', false);
         try {
             try {
                 session = await requestSession('immersive-ar');
                 this.passthroughAvailable = true;
-            } catch {
+            } catch (arErr) {
+                console.warn('immersive-ar request failed; retrying immersive-vr:', arErr);
+                this.setStatus('immersive-ar failed (' + this.errorMessage(arErr) +
+                    '); requesting immersive-vr...', false);
                 session = await requestSession('immersive-vr');
                 this.passthroughAvailable = false;
             }
         } catch (e) {
             console.error('Failed to request WebXR session:', e);
-            this.status$.next('Failed to start the VR session: ' + this.errorMessage(e) +
-                '. The page must be served over HTTPS (or localhost) and the headset must be connected.');
+            this.setStatus('Failed to start the VR session: ' + this.errorMessage(e) +
+                '. The page must be served over HTTPS (or localhost) and the headset must be connected.',
+                false);
+            this.enteringVR = false;
             return;
         }
+        this.setStatus('Session granted (' + (this.passthroughAvailable ? 'AR' : 'VR') +
+            '); attaching renderer...', false);
         try {
             // Use floor-level tracking when the device granted it, otherwise
             // fall back to plain local (head-anchored) tracking.
@@ -840,30 +949,52 @@ export class XrPlayerService implements OnDestroy {
             await this.renderer.xr.setSession(session);
         } catch (e) {
             console.error('Failed to attach WebXR session:', e);
-            this.status$.next('Failed to attach the VR session: ' + this.errorMessage(e));
+            this.setStatus('Failed to attach the VR session: ' + this.errorMessage(e), false);
             try { session.end(); } catch { /* ignore */ }
+            this.enteringVR = false;
             return;
         }
+        // setSession resolved - the renderer is now presenting the XR frame.
+        // Register the session-end handler FIRST, before any scene setup: if a
+        // later step throws, the session still gets cleaned up and the overlay
+        // still closes via sessionActive$. Previously this listener was added
+        // at the very end, so a throw during setup left the session running
+        // with no end handler AND left enteringVR latched true (blocking every
+        // later Enter VR press), while the status froze at "attaching renderer".
+        session.addEventListener('end', () => this.onSessionEnd());
         this.lastInteraction = performance.now();
         this.sessionActive$.next(true);
-        // Apply the current passthrough state (persisted from the last session).
-        this.applyPassthrough();
-        // Reflect the (persisted) passthrough state on the Settings button so
-        // it shows the right active/inactive state when the panel opens.
-        this.settingsPanel?.setPassthroughActive(
-            this.passthroughEnabled && this.passthroughAvailable);
-        // The help panel is hidden by default (open it from the control
-        // panel's Help toggle). A short status line remains so an empty line
-        // is indistinguishable from a missing dom-overlay.
-        const feats = (session as any).enabledFeatures as string[] | undefined;
-        this.setStatus(
-            'In VR. Press Button 4 for controls (Help toggle for instructions).' +
-            (feats?.includes('dom-overlay') ? '' : ' [DOM overlay NOT granted]'));
-        // The XR view renders to the XR layer, not the DOM canvas - hide the
-        // canvas so the dom-overlay doesn't paint a blank rectangle over the
-        // VR view.
-        if (this.canvas) this.canvas.style.visibility = 'hidden';
-        session.addEventListener('end', () => this.onSessionEnd());
+        // Checkpoint: confirms setSession completed. If the status line is
+        // still stuck at "attaching renderer" (this never appears), the hang is
+        // inside setSession itself (a browser/device attach stall) - a
+        // different fault than the scene setup below throwing.
+        this.setStatus('Renderer attached. Initializing scene...', false);
+        // Scene setup. Wrapped so any throw surfaces on the status line instead
+        // of silently stalling the launch at "attaching renderer".
+        try {
+            // Apply the current passthrough state (persisted from the last session).
+            this.applyPassthrough();
+            // Reflect the (persisted) passthrough state on the Settings button so
+            // it shows the right active/inactive state when the panel opens.
+            this.settingsPanel?.setPassthroughActive(
+                this.passthroughEnabled && this.passthroughAvailable);
+            this.settingsPanel?.setDirectVideoActive(this.directVideo);
+            // The help panel is hidden by default (open it from the control
+            // panel's Help toggle). A short status line remains so an empty line
+            // is indistinguishable from a missing dom-overlay.
+            const feats = (session as any).enabledFeatures as string[] | undefined;
+            this.setStatus(
+                'In VR. Press Button 4 for controls (Help toggle for instructions).' +
+                (feats?.includes('dom-overlay') ? '' : ' [DOM overlay NOT granted]'));
+            // The XR view renders to the XR layer, not the DOM canvas - hide the
+            // canvas so the dom-overlay doesn't paint a blank rectangle over the
+            // VR view.
+            if (this.canvas) this.canvas.style.visibility = 'hidden';
+        } catch (e) {
+            console.error('Failed to initialize the VR scene after attach:', e);
+            this.setStatus('VR attached but scene setup failed: ' + this.errorMessage(e), false);
+        }
+        this.enteringVR = false;
     }
 
     exitVR(): void {
@@ -883,6 +1014,20 @@ export class XrPlayerService implements OnDestroy {
         this.setStatus(next
             ? 'Passthrough ON (room visible).'
             : 'Passthrough OFF (black background).');
+    }
+
+    // Toggle direct WebXR video (VideoTexture) vs the canvas-copy fallback.
+    // Only affects mono clips; stereo always uses the canvas path. Changing it
+    // re-applies the format so the current clip switches texture immediately.
+    toggleDirectVideo(): void {
+        const next = !this.directVideo;
+        this.xrSettings.setDirectVideo(next);
+        if (this.videoEl && this.videoService.playingMediaItem) {
+            this.reapplyFormat();
+        }
+        this.setStatus(next
+            ? 'Direct video ON (VideoTexture). Switch to Canvas if the picture is black.'
+            : 'Direct video OFF (canvas copy).');
     }
 
     private applyPassthrough(): void {
@@ -954,6 +1099,11 @@ export class XrPlayerService implements OnDestroy {
     }
 
     private onSessionEnd(): void {
+        // Clear the launch re-entrancy guard so a subsequent Enter VR press is
+        // not silently ignored. enterVR() already resets this on every exit
+        // path; this is defensive symmetry in case a session ends via a path
+        // that left the guard set (e.g. an unexpected throw during attach).
+        this.enteringVR = false;
         this.sessionActive$.next(false);
         if (this.canvas) this.canvas.style.visibility = '';
         const hadVideo = this.videoService.isMediaItemPlaying();
@@ -1038,6 +1188,22 @@ export class XrPlayerService implements OnDestroy {
             this.setStatus('Video playback was blocked: ' + this.errorMessage(e) +
                 '. Pull the trigger on a media item again.', false);
         });
+
+        // Codec diagnostic: a clip this headset can't decode (HEVC/H.265, AV1 on
+        // ARM Chromium) often fires no error event - it just never produces a
+        // frame, so videoWidth stays 0 and the skybox stays black. The 'error'
+        // listener above only catches explicit media errors; this catches the
+        // silent "0x0, no error" case a few seconds in. One-shot per clip.
+        if (this.codecDiagTimer) { clearTimeout(this.codecDiagTimer); this.codecDiagTimer = null; }
+        this.codecDiagTimer = window.setTimeout(() => {
+            this.codecDiagTimer = null;
+            const v = this.videoEl;
+            if (!v || v.videoWidth > 0 || v.error || this.videoDiagShown) return;
+            this.videoDiagShown = true;
+            this.setStatus('No video picture - this clip\'s codec may not be supported ' +
+                'by this headset/browser (HEVC/H.265 and AV1 often are not). ' +
+                'Try an H.264 (AVC) file.', false);
+        }, 3000);
 
         // DeoVR-style flags in the file name pick the projection
         // (case-insensitive, any order): equirect (_180/_360) and fisheye
@@ -1292,63 +1458,88 @@ export class XrPlayerService implements OnDestroy {
     private setupVideoMeshes(): void {
         const v = this.videoEl;
         if (!v || !v.videoWidth) return;
-        const resizeCanvas = (c: HTMLCanvasElement | null, isEye: boolean) => {
-            if (!c) return;
-            const size = this.computeCanvasSize(isEye);
-            if (size && (c.width !== size.w || c.height !== size.h)) {
-                c.width = size.w;
-                c.height = size.h;
+        // Direct WebXR video (mono only): render via a VideoTexture with no
+        // per-frame canvas copy. Stereo always uses the canvas path (the
+        // per-eye split needs the 2D canvas).
+        const useDirect = this.directVideo && !this.videoStereo && !!this.videoDirectTexture;
+        const monoTex = (useDirect ? this.videoDirectTexture : this.videoTexture)!;
+
+        if (useDirect) {
+            // Configure the VideoTexture: equirect wrap/offset (matching the
+            // canvas path in applyVideoFormat) + anisotropy for oblique angles.
+            if (this.videoMode === 'equirect360') {
+                monoTex.wrapS = THREE.RepeatWrapping;
+                monoTex.wrapT = THREE.ClampToEdgeWrapping;
+                monoTex.repeat.set(-1, 1);
+                monoTex.offset.set(1.25, 0);
+            } else {
+                monoTex.wrapS = THREE.ClampToEdgeWrapping;
+                monoTex.wrapT = THREE.ClampToEdgeWrapping;
+                monoTex.repeat.set(1, 1);
+                monoTex.offset.set(0, 0);
             }
-        };
-        if (this.videoStereo) {
-            resizeCanvas(this.videoLeftCanvas, true);
-            resizeCanvas(this.videoRightCanvas, true);
-            // Keep the mono-center canvas matched to the eye canvases.
-            if (this.videoMonoCanvas && this.videoLeftCanvas) {
-                this.videoMonoCanvas.width = this.videoLeftCanvas.width;
-                this.videoMonoCanvas.height = this.videoLeftCanvas.height;
+            monoTex.anisotropy = this.renderer?.capabilities.getMaxAnisotropy() ?? 1;
+            monoTex.needsUpdate = true;
+        } else {
+            const resizeCanvas = (c: HTMLCanvasElement | null, isEye: boolean) => {
+                if (!c) return;
+                const size = this.computeCanvasSize(isEye);
+                if (size && (c.width !== size.w || c.height !== size.h)) {
+                    c.width = size.w;
+                    c.height = size.h;
+                }
+            };
+            if (this.videoStereo) {
+                resizeCanvas(this.videoLeftCanvas, true);
+                resizeCanvas(this.videoRightCanvas, true);
+                // Keep the mono-center canvas matched to the eye canvases.
+                if (this.videoMonoCanvas && this.videoLeftCanvas) {
+                    this.videoMonoCanvas.width = this.videoLeftCanvas.width;
+                    this.videoMonoCanvas.height = this.videoLeftCanvas.height;
+                }
+            } else {
+                resizeCanvas(this.videoCopyCanvas, false);
             }
-        } else {
-            resizeCanvas(this.videoCopyCanvas, false);
+            // Clear the canvases so a stale frame from a PREVIOUS video does not
+            // linger on the skybox. A same-sized canvas is not cleared by the
+            // resize above (only a dimension change wipes it), so the old video's
+            // last frame would otherwise show until the copy loop catches up -
+            // this is what left the previous video "stuck" on the sphere. The copy
+            // loop fills them with the new video on the next frame.
+            const clearCanvas = (c: HTMLCanvasElement | null) => {
+                if (!c) return;
+                const ctx = c.getContext('2d');
+                if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); }
+            };
+            if (this.videoStereo) {
+                clearCanvas(this.videoLeftCanvas);
+                clearCanvas(this.videoRightCanvas);
+            } else {
+                clearCanvas(this.videoCopyCanvas);
+            }
+            // A canvas resize leaves the GPU texture at the stale size until it is
+            // re-uploaded - force it here so the FIRST frame after a video switch
+            // is correct (this is what caused the black screen when switching
+            // between fisheye videos).
+            if (this.videoTexture) this.videoTexture.needsUpdate = true;
+            if (this.videoLeftTexture) this.videoLeftTexture.needsUpdate = true;
+            if (this.videoRightTexture) this.videoRightTexture.needsUpdate = true;
         }
-        // Clear the canvases so a stale frame from a PREVIOUS video does not
-        // linger on the skybox. A same-sized canvas is not cleared by the
-        // resize above (only a dimension change wipes it), so the old video's
-        // last frame would otherwise show until the copy loop catches up -
-        // this is what left the previous video "stuck" on the sphere. The copy
-        // loop fills them with the new video on the next frame.
-        const clearCanvas = (c: HTMLCanvasElement | null) => {
-            if (!c) return;
-            const ctx = c.getContext('2d');
-            if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); }
-        };
-        if (this.videoStereo) {
-            clearCanvas(this.videoLeftCanvas);
-            clearCanvas(this.videoRightCanvas);
-        } else {
-            clearCanvas(this.videoCopyCanvas);
-        }
-        // A canvas resize leaves the GPU texture at the stale size until it is
-        // re-uploaded - force it here so the FIRST frame after a video switch
-        // is correct (this is what caused the black screen when switching
-        // between fisheye videos).
-        if (this.videoTexture) this.videoTexture.needsUpdate = true;
-        if (this.videoLeftTexture) this.videoLeftTexture.needsUpdate = true;
-        if (this.videoRightTexture) this.videoRightTexture.needsUpdate = true;
+
         if (this.videoMode !== 'flat') {
             const isFisheye = this.videoMode.startsWith('fisheye');
             if (isFisheye && this.videoFisheyeMaterial) {
                 // Fisheye: the shader maps the equidistant fisheye frame onto
                 // the sphere. Stereo: onBeforeRender swaps uMap per eye pass.
                 this.videoFisheyeMaterial.uniforms['uMap'].value =
-                    this.videoStereo ? this.videoLeftTexture : this.videoTexture;
+                    this.videoStereo ? this.videoLeftTexture : monoTex;
                 this.videoFisheyeMaterial.uniforms['uThetaMax'].value =
                     this.fisheyeThetaMax(this.videoMode);
                 this.videoSphere!.material = this.videoFisheyeMaterial;
             } else {
                 const m = this.videoSphereMaterial!;
                 // Stereo: onBeforeRender swaps this per eye pass.
-                m.map = this.videoStereo ? this.videoLeftTexture : this.videoTexture;
+                m.map = this.videoStereo ? this.videoLeftTexture : monoTex;
                 // The material starts black (blank screen) - the color
                 // MULTIPLIES the texture, so it must be white once a map is set.
                 m.color.set(0xffffff);
@@ -1360,7 +1551,7 @@ export class XrPlayerService implements OnDestroy {
             this.videoFrame!.visible = false;
         } else {
             const m = this.videoScreen!.material as THREE.MeshBasicMaterial;
-            m.map = this.videoTexture;
+            m.map = monoTex;
             m.color.set(0xffffff);
             m.needsUpdate = true;
             this.videoScreen!.visible = true;
@@ -1371,6 +1562,7 @@ export class XrPlayerService implements OnDestroy {
 
     private stopVideo(): void {
         if (!this.videoEl) return;
+        if (this.codecDiagTimer) { clearTimeout(this.codecDiagTimer); this.codecDiagTimer = null; }
         this.videoEl.pause();
         this.stopStateTimer();
         this.videoService.clearVideo();
@@ -1769,6 +1961,10 @@ export class XrPlayerService implements OnDestroy {
                 this.applyPassthrough();
                 this.settingsPanel?.setPassthroughActive(v && this.passthroughAvailable);
             }),
+            this.xrSettings.directVideo$.subscribe(v => {
+                this.directVideo = v;
+                this.settingsPanel?.setDirectVideoActive(v);
+            }),
             this.xrSettings.stereoStrength$.subscribe(v => {
                 this.stereoStrength = v;
                 this.settingsPanel?.stereoSlider.setValue(v, false);
@@ -1880,6 +2076,21 @@ export class XrPlayerService implements OnDestroy {
         try {
             const dt = Math.min(this.clock.getDelta(), 0.1);
 
+            // Update the in-scene status HUD FIRST (throttled). It used to sit
+            // after the video-copy block, so any throw earlier in the frame
+            // skipped it and the HUD froze on a stale message while the browser
+            // still composited passthrough + dom-overlay (the "status stuck at
+            // Requesting..." symptom). Drawing it first means the HUD reflects
+            // the latest status even if later code throws this frame.
+            {
+                const now = performance.now();
+                if (now - this.lastHudDraw > 200) {
+                    this.lastHudDraw = now;
+                    this.hudText = this.statusText;
+                    this.drawHud();
+                }
+            }
+
             if (!this.renderer.xr.isPresenting) {
                 // Preview: orbit the camera with the mouse
                 this.camera.rotation.set(0, 0, 0);
@@ -1917,11 +2128,17 @@ export class XrPlayerService implements OnDestroy {
             if ((this.camZoom !== 0 || this.camHeave !== 0 || this.camSway !== 0) && this.videoSphere) {
                 const xrCam = this.renderer.xr.getCamera();
                 const cam = xrCam.cameras[0];
-                const rot = new THREE.Matrix4().extractRotation(cam.matrix);
-                const offset = new THREE.Vector3(
-                    this.camSway, this.camHeave, this.camZoom
-                ).applyMatrix4(rot);
-                this.videoSphere.position.copy(offset);
+                // Guard: xrCam.cameras is empty for the first frames of a
+                // session (and some transient states). Reading cam.matrix on
+                // undefined throws, which would skip the HUD update and
+                // renderer.render() for that frame.
+                if (cam) {
+                    const rot = new THREE.Matrix4().extractRotation(cam.matrix);
+                    const offset = new THREE.Vector3(
+                        this.camSway, this.camHeave, this.camZoom
+                    ).applyMatrix4(rot);
+                    this.videoSphere.position.copy(offset);
+                }
             } else if (this.videoSphere) {
                 this.videoSphere.position.set(0, 0, 0);
             }
@@ -1979,6 +2196,10 @@ export class XrPlayerService implements OnDestroy {
                 const v = this.videoEl;
                 const cc = this.videoCopyCanvas;
                 const cctx = this.videoCopyCtx;
+                // Direct mono video: the VideoTexture samples the element
+                // itself, so the canvas copy is skipped (recovery + diagnostics
+                // below still run).
+                const useDirect = this.directVideo && !this.videoStereo && !!this.videoDirectTexture;
                 // Recovery: if the video should be playing (per the video
                 // service) but the element is paused (e.g. a TB frame stalled
                 // the decoder), nudge it back to playing so the skybox doesn't
@@ -1986,21 +2207,33 @@ export class XrPlayerService implements OnDestroy {
                 if (v && this.videoService.isPlaying && v.paused && v.videoWidth) {
                     v.play().catch(() => { /* ignore */ });
                 }
-                // Diagnostic: the service thinks a clip is playing but the
-                // element has no frames (videoWidth 0). Surface the element
-                // state on the headset so a broken load (unsupported codec,
-                // network, etc.) is visible - this is the "only passthrough"
-                // symptom on headsets that can't decode the clip.
-                if (v && this.videoService.isPlaying && v.videoWidth === 0 &&
-                    !this.videoDiagShown) {
-                    this.videoDiagShown = true;
+                // Diagnostic: surface the video/mesh/texture state on the HUD
+                // EVERY frame in the green sub-line (hudSubText). That line is
+                // drawn separately from the main status, so no transient
+                // "Playing:" / "Direct video" message can ever hide it - the
+                // previous one-shot setStatus diagnostic was being swallowed.
+                // The line stays up for the whole clip and is overwritten by
+                // the next clip's values; it clears when nothing is playing.
+                if (v && this.videoService.isPlaying) {
+                    const screenVis = this.videoScreen?.visible ? 'Y' : 'N';
+                    const sphereVis = this.videoSphere?.visible ? 'Y' : 'N';
+                    const screenMap = this.videoScreen
+                        ? ((this.videoScreen.material as THREE.MeshBasicMaterial).map ? 'Y' : 'N')
+                        : '?';
+                    const sphereMap = this.videoSphere
+                        ? (((this.videoSphere.material as THREE.MeshBasicMaterial).map ||
+                            (this.videoSphere.material as THREE.ShaderMaterial).uniforms?.['uMap']?.value) ? 'Y' : 'N')
+                        : '?';
                     const ec = v.error ? v.error.code : 0;
-                    this.setStatus(`Video not decoding (readyState=${v.readyState} ` +
-                        `network=${v.networkState} err=${ec} paused=${v.paused}). ` +
-                        'This headset may not support the clip\'s codec/format.', false);
+                    this.hudSubText = `DIAG ${v.videoWidth}x${v.videoHeight} rs=${v.readyState} ` +
+                        `p=${v.paused} err=${ec} scr=${screenVis}/m${screenMap} ` +
+                        `sph=${sphereVis}/m${sphereMap} direct=${this.directVideo} ` +
+                        `mode=${this.videoMode}`;
+                } else {
+                    this.hudSubText = '';
                 }
                 try {
-                if (v && cc && cctx && this.videoTexture &&
+                if (!useDirect && v && cc && cctx && this.videoTexture &&
                     (this.videoScreen?.visible || this.videoSphere?.visible) && !v.paused && v.videoWidth) {
                     const now = performance.now();
                     if (now - this.lastVideoCopy > 0) {
@@ -2152,16 +2385,6 @@ export class XrPlayerService implements OnDestroy {
                 }
             }
 
-            // Update the in-scene status HUD (throttled).
-            {
-                const now = performance.now();
-                if (now - this.lastHudDraw > 200) {
-                    this.lastHudDraw = now;
-                    this.hudText = this.statusText;
-                    this.drawHud();
-                }
-            }
-
             this.renderer.render(this.scene, this.camera);
 
             // Apply the grab position AFTER render: three.js updates the
@@ -2205,9 +2428,13 @@ export class XrPlayerService implements OnDestroy {
             }
         } catch (e) {
             // An exception inside the XR frame loop can kill the session on
-            // some headsets - log it and surface it on the overlay.
+            // some headsets - log it and surface it on the overlay. Count it:
+            // a throwing frame skips the HUD update and renderer.render(), so
+            // without the counter the failure looks like a silent freeze.
+            this.renderErrors++;
             console.error('XR render error:', e);
-            this.setStatus('Render error: ' + this.errorMessage(e), false);
+            this.setStatus('Render error: ' + this.errorMessage(e) +
+                (this.renderErrors > 1 ? ` (x${this.renderErrors} frames)` : ''), false);
         }
     };
 
@@ -2215,6 +2442,7 @@ export class XrPlayerService implements OnDestroy {
 
     ngOnDestroy(): void {
         this.stopStateTimer();
+        if (this.codecDiagTimer) { clearTimeout(this.codecDiagTimer); this.codecDiagTimer = null; }
         if (this.statusClearTimer) {
             clearTimeout(this.statusClearTimer);
             this.statusClearTimer = null;
@@ -2255,7 +2483,12 @@ export class XrPlayerService implements OnDestroy {
         this.helpPanel = null;
         this.panels = [];
         this.controllers = [];
-        this.supported$.next(false);
+        // Do NOT reset supported$ here: WebXR support is a device property and
+        // checkXrSupport() only runs in the constructor. Clearing it on teardown
+        // hid the menu's "VR Media Player" item and the overlay's "Enter VR"
+        // button until a full page reload - the "reload and click again to
+        // launch" bug. The cached support value must survive the overlay being
+        // closed and reopened.
         this.sessionActive$.next(false);
         this.status$.next('');
     }

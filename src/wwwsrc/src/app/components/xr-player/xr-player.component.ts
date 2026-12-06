@@ -38,18 +38,25 @@ export class XrPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
 
     ngOnInit(): void {
         this.sub = new Subscription();
-        this.xrService.supported$.subscribe(v => this.supported = v);
-        this.xrService.status$.subscribe(v => this.status = v);
-        this.xrService.sessionActive$.subscribe(v => {
+        // Every subscription MUST be registered on this.sub. XrPlayerService is
+        // providedIn:'root' - a singleton that OUTLIVES this overlay component.
+        // These used to be subscribed without being added to this.sub, so
+        // ngOnDestroy's this.sub?.unsubscribe() never detached them: a dead
+        // component kept receiving sessionActive$ and could re-emit close, and
+        // on re-open several stale components fought over the same stream. That
+        // is a cross-session lifecycle race, so bind them all here.
+        this.sub.add(this.xrService.supported$.subscribe(v => this.supported = v));
+        this.sub.add(this.xrService.status$.subscribe(v => this.status = v));
+        this.sub.add(this.xrService.sessionActive$.subscribe(v => {
             this.sessionActive = v;
             // When the session ends (headset button, Exit panel button or
-            // browser), return to the home page - any playing video has
-            // already been handed back to the in-page player by the service.
+            // browser), return to the home page - the service has already
+            // stopped playback and reset the video element for the next launch.
             if (this.wasInSession && !v) {
                 this.close.emit();
             }
             this.wasInSession = v;
-        });
+        }));
     }
 
     ngAfterViewInit(): void {
