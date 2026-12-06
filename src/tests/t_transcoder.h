@@ -19,6 +19,7 @@ private slots:
     void buildTranscodeArgsHandlesPathsWithSpaces();
     void buildTranscodeArgsHasNoStrayArguments();
     void ffmpegLookupIsSelfConsistent();
+    void librarySearchPathsIsWellFormed();
 };
 
 #endif // T_TRANSCODER_H

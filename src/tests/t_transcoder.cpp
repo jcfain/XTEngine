@@ -1,5 +1,6 @@
 #include "t_transcoder.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QTest>
 
@@ -100,4 +101,30 @@ void T_Transcoder::ffmpegLookupIsSelfConsistent()
     }
     // Repeated lookups are cached and must keep returning the same value.
     QCOMPARE(Transcoder::findFFmpegPath(), path);
+}
+
+void T_Transcoder::librarySearchPathsIsWellFormed()
+{
+    // The contents depend on the host and on how the app was packaged, so only
+    // the invariants are asserted. The important one is that no entry is empty:
+    // an empty entry in LD_LIBRARY_PATH means "the current directory" to the
+    // loader, which would let a stray libavcodec.so.63 in the cwd shadow the
+    // bundled one.
+    const QString paths = Transcoder::librarySearchPaths();
+
+    // Never a leading / trailing / doubled separator - each of those produces an
+    // empty entry.
+    QVERIFY2(!paths.startsWith(QLatin1Char(':')), qPrintable("leading ':' in " + paths));
+    QVERIFY2(!paths.endsWith(QLatin1Char(':')), qPrintable("trailing ':' in " + paths));
+    QVERIFY2(!paths.contains(QStringLiteral("::")), qPrintable("empty entry in " + paths));
+
+    const QStringList dirs = paths.split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    for (const QString& dir : dirs) {
+        QVERIFY2(!dir.isEmpty(), "empty entry in LD_LIBRARY_PATH");
+        QVERIFY2(QDir::isAbsolutePath(dir),
+                 qPrintable("relative entry in LD_LIBRARY_PATH: " + dir));
+    }
+
+    // Repeated calls must agree (the lookup they build on is cached).
+    QCOMPARE(Transcoder::librarySearchPaths(), paths);
 }

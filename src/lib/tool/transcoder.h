@@ -40,6 +40,23 @@ public:
     // to stdout. Pure / deterministic so it can be unit-tested.
     static QStringList buildTranscodeArgs(const QString& input);
 
+    // LD_LIBRARY_PATH value for the ffmpeg child process (directories joined
+    // with ':').
+    //
+    // The CLI is built against the codec pack's FFmpeg, which is not on the
+    // system loader path, and it carries no usable RPATH: FFmpeg's configure
+    // cannot be made to emit one (the $ORIGIN in -Wl,-rpath is consumed by
+    // make's shell before the linker sees it), and linuxdeploy only patches
+    // binaries reachable from the Qt app, so a hand-staged CLI gets none.
+    // Without this the child fails to start outright with
+    //   "error while loading shared libraries: libavdevice.so.63"
+    // and /transcode/<path> never works.
+    //
+    // Both deployment layouts are covered by adding the "lib" directory beside
+    // the binary's own directory: the codec pack is <prefix>/bin + <prefix>/lib,
+    // the AppImage is usr/bin + usr/lib.
+    static QString librarySearchPaths();
+
     // Starts `ffmpeg buildTranscodeArgs(input)` as a child of `parent`.
     //  - onChunk receives each block of encoded data read from stdout.
     //  - onFinished is called once when the process exits (exitCode / status).

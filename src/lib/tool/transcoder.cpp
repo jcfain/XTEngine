@@ -86,6 +86,40 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input)
     return args;
 }
 
+QString Transcoder::librarySearchPaths()
+{
+    QStringList dirs;
+    const auto addDir = [&dirs](const QString& path) {
+        if (path.isEmpty())
+            return;
+        const QString abs = QFileInfo(path).absoluteFilePath();
+        if (!dirs.contains(abs))
+            dirs << abs;
+    };
+
+    // 1) The codec pack, when the launcher / AppImage exported it.
+    addDir(QString::fromLocal8Bit(qgetenv("CODEC_LIB_DIR")));
+
+    // 2) The "lib" directory beside the CLI we are about to run. This is what
+    //    covers both deployment layouts: <prefix>/bin + <prefix>/lib for the
+    //    codec pack, usr/bin + usr/lib inside the AppImage.
+    const QString ffmpeg = findFFmpegPath();
+    if (!ffmpeg.isEmpty())
+        addDir(QFileInfo(ffmpeg).dir().absoluteFilePath("../lib"));
+
+    // 3) The application's own bundled libs.
+    addDir(QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("../lib"));
+
+    // 4) Whatever the parent already had, so a system-installed ffmpeg (which
+    //    resolves its own libs) is unaffected.
+    const QStringList inherited =
+        QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH")).split(':', Qt::SkipEmptyParts);
+    for (const QString& dir : inherited)
+        addDir(dir);
+
+    return dirs.join(QLatin1Char(':'));
+}
+
 QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
                                      std::function<void(QByteArray)> onChunk,
                                      std::function<void(int exitCode, QProcess::ExitStatus status)> onFinished,
@@ -100,6 +134,13 @@ QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
     QProcess* proc = new QProcess(parent);
     // Keep stderr out of the MP4 stream (it would corrupt it); log it instead.
     proc->setProcessChannelMode(QProcess::SeparateChannels);
+
+    // The CLI is built against the codec pack's FFmpeg, which is not on the
+    // system loader path, and it carries no usable RPATH - see
+    // librarySearchPaths(). Without this the child cannot even start.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LD_LIBRARY_PATH"), librarySearchPaths());
+    proc->setProcessEnvironment(env);
 
     QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, [proc, onChunk, isCanceled]() {
         if (isCanceled && isCanceled()) {
