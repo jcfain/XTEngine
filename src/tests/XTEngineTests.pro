@@ -49,6 +49,24 @@ SOURCES += \
     t_funscripthandler.cpp \
     t_scriptinfo.cpp \
     t_tcodehandler.cpp \
+    t_xmath.cpp \
+    t_simplecrypt.cpp \
+    t_crypthandler.cpp \
+    t_medialibrarycache.cpp \
+    t_jsontools.cpp \
+    t_stringutil.cpp \
+    t_fileutil.cpp \
+    t_arrayutil.cpp \
+    t_heatmap.cpp \
+    t_tcodefactory.cpp \
+    t_funscriptsearch.cpp \
+    t_loghandler.cpp \
+    t_mediaactions.cpp \
+    t_medialibrarysettings.cpp \
+    t_qsettings_json.cpp \
+    t_migration.cpp \
+    t_mediaformat.cpp \
+    t_settingshandler.cpp \
     stubs.cpp \
     ../lib/tool/imagefactory.cpp \
     ../lib/tool/mediaformat.cpp \
@@ -56,9 +74,16 @@ SOURCES += \
     ../lib/handler/tcodehandler.cpp \
     ../lib/handler/settingshandler.cpp \
     ../lib/handler/loghandler.cpp \
+    ../lib/handler/crypthandler.cpp \
     ../lib/lookup/tcodechannellookup.cpp \
     ../lib/lookup/MediaActions.cpp \
     ../lib/tool/xmath.cpp \
+    ../lib/tool/simplecrypt.cpp \
+    ../lib/tool/medialibrarycache.cpp \
+    ../lib/tool/jsontools.cpp \
+    ../lib/tool/heatmap.cpp \
+    ../lib/tool/tcodefactory.cpp \
+    ../lib/tool/funscriptsearch.cpp \
     ../lib/tool/migration.cpp \
     ../lib/tool/qsettings_json.cpp \
     ../lib/settings/medialibrarysettings.cpp \
@@ -69,11 +94,33 @@ HEADERS += \
     t_funscripthandler.h \
     t_scriptinfo.h \
     t_tcodehandler.h \
+    t_xmath.h \
+    t_simplecrypt.h \
+    t_crypthandler.h \
+    t_medialibrarycache.h \
+    t_jsontools.h \
+    t_stringutil.h \
+    t_fileutil.h \
+    t_arrayutil.h \
+    t_heatmap.h \
+    t_tcodefactory.h \
+    t_funscriptsearch.h \
+    t_loghandler.h \
+    t_mediaactions.h \
+    t_medialibrarysettings.h \
+    t_qsettings_json.h \
+    t_migration.h \
+    t_mediaformat.h \
+    t_settingshandler.h \
     ../lib/handler/funscripthandler.h \
     ../lib/handler/tcodehandler.h \
     ../lib/handler/settingshandler.h \
     ../lib/handler/xmediastatehandler.h \
+    ../lib/handler/crypthandler.h \
     ../lib/lookup/tcodechannellookup.h \
     ../lib/settings/medialibrarysettings.h \
     ../lib/settings/settingsbase.h \
-    ../lib/tool/mediaformat.h
+    ../lib/tool/mediaformat.h \
+    ../lib/tool/heatmap.h \
+    ../lib/tool/tcodefactory.h \
+    ../lib/tool/funscriptsearch.h

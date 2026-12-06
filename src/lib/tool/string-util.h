@@ -26,6 +26,7 @@ private:
             int n = second.length();
 
             int T[m + 1][n + 1];
+            T[0][0] = 0;
             for (int i = 1; i <= m; i++) {
                 T[i][0] = i;
             }
