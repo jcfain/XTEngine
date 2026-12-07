@@ -125,6 +125,72 @@ void T_Transcoder::buildTranscodeArgsWithoutStartSecondsHasNoSeekFlags()
                                             std::numeric_limits<double>::quiet_NaN()).contains("-ss"));
 }
 
+void T_Transcoder::buildTranscodeArgsCapsResolutionForBrowserDecoders()
+{
+    // Oversized sources (SBS / VR rips, e.g. 6912x1944 = 13.4 MPa) make browser
+    // decoders trap (SIGTRAP) and take the whole player page down with them;
+    // the -vf scale cap keeps every frame at or below 1080p height. The
+    // expression must stay ONE argument (QProcess hands the list to execvp) and
+    // cap height only, so the aspect ratio is preserved.
+    const QStringList args = Transcoder::buildTranscodeArgs("/media/library/video.mkv");
+
+    QCOMPARE(valueAfter(args, "-vf"), QString("scale=w=-2:h='min(1080,ih)'"));
+    // The cap is a video-stream option: it must sit with the video encoding
+    // options, after the stream mappings.
+    const int vf = indexOf(args, "-vf");
+    QVERIFY(vf >= 0);
+    QVERIFY(vf > indexOf(args, "-map"));
+    QVERIFY(vf < indexOf(args, "-c:v"));
+}
+
+void T_Transcoder::buildTranscodeArgsWithGpuUsesNvdecAndNvenc()
+{
+    // The GPU pipeline keeps the frames on the card from decode to encode:
+    // explicit cuda hwaccel (never "-hwaccel auto", which may settle for
+    // vdpau/vulkan and then fail on software frames), scale_cuda for the same
+    // 1080p-height safety cap, and h264_nvenc as the encoder.
+    const QStringList args = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 0.0,
+                                                            Transcoder::GpuBackend::Nvidia);
+
+    QCOMPARE(valueAfter(args, "-hwaccel"), QString("cuda"));
+    QCOMPARE(valueAfter(args, "-hwaccel_output_format"), QString("cuda"));
+    QCOMPARE(valueAfter(args, "-c:v"), QString("h264_nvenc"));
+    QVERIFY(valueAfter(args, "-vf").startsWith(QLatin1String("scale_cuda=")));
+    // No separate format filter: it would demand a hw<->sw conversion the
+    // filter graph cannot negotiate; the cuda frames go straight to NVENC.
+    QVERIFY(!valueAfter(args, "-vf").contains(QLatin1String("format=")));
+    // The hwaccel options are input options: they must precede -i.
+    QVERIFY(indexOf(args, "-hwaccel") < indexOf(args, "-i"));
+    // The seek flag keeps its position (demuxer seek, before the input).
+    const QStringList seeking = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 125.5,
+                                                               Transcoder::GpuBackend::Nvidia);
+    QCOMPARE(valueAfter(seeking, "-ss"), QString("125.500"));
+    QVERIFY(indexOf(seeking, "-ss") < indexOf(seeking, "-hwaccel"));
+    // The software default must stay untouched.
+    QVERIFY(!Transcoder::buildTranscodeArgs("/media/library/video.mkv").contains("-hwaccel"));
+}
+
+void T_Transcoder::buildTranscodeArgsWithVaapiBackendUsesVaapiDecodeAndEncode()
+{
+    // The AMD/Intel path: same shape as the NVIDIA chain but with the VAAPI
+    // pieces, and CQP rate control - the one mode every VAAPI driver has.
+    const QStringList args = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 0.0,
+                                                            Transcoder::GpuBackend::Vaapi);
+
+    QCOMPARE(valueAfter(args, "-hwaccel"), QString("vaapi"));
+    QCOMPARE(valueAfter(args, "-hwaccel_output_format"), QString("vaapi"));
+    QCOMPARE(valueAfter(args, "-c:v"), QString("h264_vaapi"));
+    QCOMPARE(valueAfter(args, "-rc_mode"), QString("1"));
+    QVERIFY(valueAfter(args, "-vf").startsWith(QLatin1String("scale_vaapi=")));
+    // The surface format is an option of scale_vaapi itself, not a separate
+    // software format filter.
+    QVERIFY(valueAfter(args, "-vf").contains(QLatin1String(":format=nv12")));
+    // The hwaccel options are input options: they must precede -i.
+    QVERIFY(indexOf(args, "-hwaccel") < indexOf(args, "-i"));
+    // The 1080p-height decoder-safety cap survives on the hardware path too.
+    QVERIFY(valueAfter(args, "-vf").contains(QLatin1String("1080")));
+}
+
 void T_Transcoder::ffmpegLookupIsSelfConsistent()
 {
     // The lookup is host dependent (the binary may or may not be installed), so

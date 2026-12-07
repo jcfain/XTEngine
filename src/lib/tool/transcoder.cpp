@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QMutex>
@@ -58,6 +59,181 @@ QString Transcoder::findFFmpegPath()
 bool Transcoder::isAvailable()
 {
     return !findFFmpegPath().isEmpty();
+}
+
+namespace {
+// Outcome of a short ffmpeg run: exit code (-1 when the process could not be
+// started or did not finish in time) plus what it printed on either stream.
+struct FFmpegRun {
+    int exitCode = -1;
+    QString stdOut;
+    QString stdErr;
+};
+
+FFmpegRun runFFmpegCapture(const QStringList& args, int timeoutMs = 15000)
+{
+    FFmpegRun run;
+    QProcess proc;
+    proc.setProcessChannelMode(QProcess::SeparateChannels);
+    // Same loader setup as the transcode child - see librarySearchPaths().
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LD_LIBRARY_PATH"), Transcoder::librarySearchPaths());
+    proc.setProcessEnvironment(env);
+    proc.start(Transcoder::findFFmpegPath(), args);
+    if (!proc.waitForStarted(5000) || !proc.waitForFinished(timeoutMs)) {
+        proc.kill();
+        return run;
+    }
+    if (proc.exitStatus() == QProcess::NormalExit)
+        run.exitCode = proc.exitCode();
+    run.stdOut = QString::fromUtf8(proc.readAllStandardOutput());
+    run.stdErr = QString::fromUtf8(proc.readAllStandardError());
+    return run;
+}
+
+// The hardware scale/format filter chain shared by the argument builder and
+// the functional probe, so the two can never drift apart. Same 1080p-height
+// decoder-safety cap as the software path, expressed per backend.
+//
+// Note the per-backend shape: the surface format is NOT set with a separate
+// format=nv12 filter. That filter is a software-format filter - after a
+// hardware scale it demands a hw->sw->hw conversion ffmpeg cannot negotiate
+// ("Impossible to convert between the formats supported by ... and
+// 'auto_scale_0'"). NVENC takes the cuda frames as they are; scale_vaapi
+// carries the surface format as one of its own options.
+QString hardwareFilterChain(Transcoder::GpuBackend backend)
+{
+    if (backend == Transcoder::GpuBackend::Nvidia) {
+        return QStringLiteral("scale_cuda=w='floor(min(iw,1080*iw/ih)/2)*2':h='floor(min(ih,1080)/2)*2'");
+    }
+    return QStringLiteral("scale_vaapi=w='floor(min(iw,1080*iw/ih)/2)*2':h='floor(min(ih,1080)/2)*2':format=nv12");
+}
+
+// Runs the exact hardware chain the transcode would use on a tiny clip:
+// hardware decode -> scale_* -> hardware encode into the null muxer. Build
+// flags alone prove nothing about the driver or the device; this does.
+bool probeHardwareChain(Transcoder::GpuBackend backend, const QString& probeFile)
+{
+    // loglevel error so stderr carries nothing but the actual failure - the
+    // input info lines would otherwise be the first thing the reason grab
+    // picks up.
+    QStringList args({QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error")});
+    if (backend == Transcoder::GpuBackend::Nvidia) {
+        args << QStringLiteral("-hwaccel") << QStringLiteral("cuda")
+             << QStringLiteral("-hwaccel_output_format") << QStringLiteral("cuda");
+    } else {
+        args << QStringLiteral("-hwaccel") << QStringLiteral("vaapi")
+             << QStringLiteral("-hwaccel_output_format") << QStringLiteral("vaapi");
+    }
+    args << QStringLiteral("-i") << probeFile
+         << QStringLiteral("-vf") << hardwareFilterChain(backend);
+    if (backend == Transcoder::GpuBackend::Nvidia) {
+        args << QStringLiteral("-c:v") << QStringLiteral("h264_nvenc");
+    } else {
+        // CQP is the one rate-control mode every VAAPI driver implements;
+        // qp 23 is the VAAPI counterpart of the software -crf 23. The mode
+        // must be given numerically - the option parser does not accept the
+        // enum names the help text shows (CQP = 1).
+        args << QStringLiteral("-c:v") << QStringLiteral("h264_vaapi")
+             << QStringLiteral("-rc_mode") << QStringLiteral("1")
+             << QStringLiteral("-qp") << QStringLiteral("23");
+    }
+    args << QStringLiteral("-f") << QStringLiteral("null") << QStringLiteral("-");
+
+    const FFmpegRun run = runFFmpegCapture(args, 20000);
+    if (run.exitCode != 0) {
+        QString reason;
+        const auto lines = run.stdErr.split(QLatin1Char('\n'));
+        for (const QString& line : lines) {
+            const QString trimmed = line.trimmed();
+            if (!trimmed.isEmpty()) {
+                reason = trimmed;
+                break;
+            }
+        }
+        LogHandler::Warn("Transcoder: " + (backend == Transcoder::GpuBackend::Nvidia
+                                               ? QStringLiteral("cuda")
+                                               : QStringLiteral("vaapi"))
+                         + " hardware chain unusable (" + (reason.isEmpty() ? QStringLiteral("no detail") : reason) + ")");
+    }
+    return run.exitCode == 0;
+}
+} // namespace
+
+namespace {
+// Probe cache, at file scope so gpuProbeDone() can read it without triggering
+// a probe. -1 unprobed; otherwise the GpuBackend value.
+int gpuBackendCached = -1;
+QMutex gpuBackendMutex;
+} // namespace
+
+bool Transcoder::gpuProbeDone()
+{
+    QMutexLocker locker(&gpuBackendMutex);
+    return gpuBackendCached >= 0;
+}
+
+Transcoder::GpuBackend Transcoder::gpuBackend()
+{
+    {
+        QMutexLocker locker(&gpuBackendMutex);
+        if (gpuBackendCached >= 0)
+            return static_cast<GpuBackend>(gpuBackendCached);
+    }
+
+    GpuBackend backend = GpuBackend::None;
+    const QString ffmpeg = findFFmpegPath();
+    if (ffmpeg.isEmpty()) {
+        LogHandler::Warn("Transcoder: cannot probe GPU pipelines, no ffmpeg binary found.");
+    } else {
+        // Build support first (cheap), then a functional probe per backend:
+        // the bundled ffmpeg lists cuda/vaapi and the hardware encoders, but
+        // that says nothing about the driver or the device (no such GPU,
+        // missing driver, a sandboxed session that cannot reach it), which
+        // only shows up when a hardware decode is really attempted. NVIDIA
+        // first (most capable chain), VAAPI for AMD/Intel, software as the
+        // last resort.
+        const FFmpegRun hwaccels = runFFmpegCapture({QStringLiteral("-hide_banner"), QStringLiteral("-hwaccels")});
+        const FFmpegRun encoders = runFFmpegCapture({QStringLiteral("-hide_banner"), QStringLiteral("-encoders")});
+        // A tiny clip to run the chains on; encoded in software so the probe
+        // never depends on the very thing it tests. yuv420p is forced on
+        // purpose: the default testsrc pixels would come out as High 4:4:4,
+        // which NVDEC refuses to decode - the probe would then fail on the
+        // clip instead of on the hardware. 640x360 instead of something
+        // postage-stamp sized because NVENC rejects dimensions below its own
+        // minimum ("Frame Dimension less than the minimum supported value");
+        // the probe must exercise the chain at a size real content has.
+        const QString probe = QDir(QDir::tempPath()).absoluteFilePath("xt_gpu_probe.h264");
+        runFFmpegCapture({QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
+                          QStringLiteral("-f"), QStringLiteral("lavfi"),
+                          QStringLiteral("-i"), QStringLiteral("testsrc=s=640x360:d=0.5:r=10"),
+                          QStringLiteral("-c:v"), QStringLiteral("libx264"),
+                          QStringLiteral("-preset"), QStringLiteral("ultrafast"),
+                          QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"),
+                          QStringLiteral("-f"), QStringLiteral("h264"), probe}, 20000);
+        if (hwaccels.stdOut.contains(QLatin1String("cuda")) && encoders.stdOut.contains(QLatin1String("h264_nvenc"))
+            && probeHardwareChain(GpuBackend::Nvidia, probe)) {
+            backend = GpuBackend::Nvidia;
+        } else if (hwaccels.stdOut.contains(QLatin1String("vaapi")) && encoders.stdOut.contains(QLatin1String("h264_vaapi"))
+                   && probeHardwareChain(GpuBackend::Vaapi, probe)) {
+            backend = GpuBackend::Vaapi;
+        }
+        QFile::remove(probe);
+    }
+    switch (backend) {
+    case GpuBackend::Nvidia:
+        LogHandler::Info("Transcoder: GPU pipeline available (NVDEC + NVENC); transcodes will use it.");
+        break;
+    case GpuBackend::Vaapi:
+        LogHandler::Info("Transcoder: GPU pipeline available (VAAPI); transcodes will use it.");
+        break;
+    default:
+        break;
+    }
+
+    QMutexLocker locker(&gpuBackendMutex);
+    gpuBackendCached = static_cast<int>(backend);
+    return backend;
 }
 
 double Transcoder::probeDuration(const QString& input)
@@ -136,12 +312,13 @@ double Transcoder::probeDuration(const QString& input)
     return seconds;
 }
 
-QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSeconds)
+QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSeconds, GpuBackend backend)
 {
-    // H.264 (libx264) + AAC in a fragmented MP4 written to stdout. These are the
-    // settings that make a transcode playable by every current browser:
-    //  - libx264: the portable software H.264 encoder (always in the codec pack).
-    //  - yuv420p + even dimensions: the baseline browsers require.
+    // H.264 + AAC in a fragmented MP4 written to stdout. These are the settings
+    // that make a transcode playable by every current browser:
+    //  - H.264: the baseline browser codec (libx264 in software, h264_nvenc on
+    //    the GPU - see useGpu).
+    //  - yuv420p / nv12 + even dimensions: the baseline browsers require.
     //  - aac: universally supported audio (also fixes DTS / other exotic audio).
     //  - frag_keyframe+empty_moov+default_base_moof: fragmented MP4 that can be
     //    streamed to a pipe (no seek-back, so no "faststart").
@@ -159,15 +336,58 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
         // values fall through to a plain full-file transcode.
         args << "-ss" << QString::number(startSeconds, 'f', 3);
     }
+    if (backend != GpuBackend::None) {
+        // Explicit backend, never "-hwaccel auto": auto may settle for vdpau
+        // or vulkan (both are listed ahead of cuda) and the hardware filter
+        // chain below would then fail on software frames.
+        const QString hw = backend == GpuBackend::Nvidia ? QStringLiteral("cuda") : QStringLiteral("vaapi");
+        args << "-hwaccel" << hw
+             << "-hwaccel_output_format" << hw;
+    }
     args << "-i" << input
          << "-map" << "0:v:0"
-         << "-map" << "0:a:0?"
-         << "-c:v" << "libx264"
-         << "-preset" << "veryfast"
-         << "-crf" << "23"
-         << "-pix_fmt" << "yuv420p"
-         << "-g" << "60"
-         << "-c:a" << "aac"
+         << "-map" << "0:a:0?";
+    if (backend == GpuBackend::Nvidia) {
+        // The same 1080p-height decoder-safety cap as the software path (see
+        // below), expressed as hardware filters: the scale filter keeps the
+        // frames on the GPU from decode to encode, format=nv12 keeps the
+        // H.264 8-bit.
+        args << "-vf" << hardwareFilterChain(backend)
+             << "-c:v" << "h264_nvenc"
+             << "-preset" << "p5"
+             << "-rc" << "vbr"
+             << "-cq" << "23"
+             // Same keyframe interval as the software path: fragmented MP4
+             // fragments are emitted at keyframes, and an unbounded GOP would
+             // make them huge and sparse - bad for streaming and for seeks.
+             << "-g" << "60";
+    } else if (backend == GpuBackend::Vaapi) {
+        // Same hardware chain on AMD/Intel: VAAPI decode, scale_vaapi, VAAPI
+        // encode. CQP (mode 1 - the option parser takes the number, not the
+        // name) is the one rate-control mode every VAAPI driver implements;
+        // qp 23 is the VAAPI counterpart of the software -crf 23 below.
+        args << "-vf" << hardwareFilterChain(backend)
+             << "-c:v" << "h264_vaapi"
+             << "-rc_mode" << "1"
+             << "-qp" << "23";
+    } else {
+        // Decoder safety cap: sources can carry oversized frames (side-by-side
+        // VR rips run 6912x1944 = 13.4 MPa, ~52.7k macroblocks - past the
+        // H.264 level 5.2 limit of 36,864). Browser decoders do not cope with
+        // such streams: Chromium/Vivaldi renderers trap (SIGTRAP, a CHECK
+        // failure) on them and take the whole player page down with them.
+        // Capping the height at 1080 keeps every frame at or below 3840x1080
+        // (an SBS rip then shows 1080p per eye), well inside what decoders
+        // handle, and cuts the encode cost of the biggest sources too. -2 keeps
+        // the width even and the aspect intact.
+        args << "-vf" << "scale=w=-2:h='min(1080,ih)'"
+             << "-c:v" << "libx264"
+             << "-preset" << "veryfast"
+             << "-crf" << "23"
+             << "-pix_fmt" << "yuv420p"
+             << "-g" << "60";
+    }
+    args << "-c:a" << "aac"
          << "-b:a" << "192k"
          << "-movflags" << "frag_keyframe+empty_moov+default_base_moof"
          << "-f" << "mp4"
@@ -213,7 +433,8 @@ QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
                                      std::function<void(QByteArray)> onChunk,
                                      std::function<void(int exitCode, QProcess::ExitStatus status)> onFinished,
                                      std::function<bool()> isCanceled,
-                                     double startSeconds)
+                                     double startSeconds,
+                                     GpuBackend backend)
 {
     const QString ffmpeg = findFFmpegPath();
     if (ffmpeg.isEmpty()) {
@@ -235,6 +456,9 @@ QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
     QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, [proc, onChunk, isCanceled]() {
         if (isCanceled && isCanceled()) {
             // Client disconnected: stop encoding instead of running to completion.
+            // Log it: a silent kill here is indistinguishable, in the server log,
+            // from an encoder that finished or died on its own.
+            LogHandler::Debug("Transcoder: client disconnected; killing ffmpeg");
             proc->kill();
             return;
         }
@@ -261,6 +485,6 @@ QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
         proc->deleteLater();
     });
 
-    proc->start(ffmpeg, buildTranscodeArgs(input, startSeconds));
+    proc->start(ffmpeg, buildTranscodeArgs(input, startSeconds, backend));
     return proc;
 }

@@ -35,6 +35,28 @@ public:
     // True when a ffmpeg binary was located (see findFFmpegPath).
     static bool isAvailable();
 
+    // Hardware decode/encode backends the transcoder can run on. None keeps
+    // the software pipeline (libx264); the others keep the frames on the GPU
+    // from decode to encode. Which one (if any) is usable is decided by
+    // gpuBackend() at runtime - never assumed from the build.
+    enum class GpuBackend { None, Nvidia, Vaapi };
+
+    // The hardware backend the transcoder should use on this host, probed
+    // once, lazily, on the first transcode request: the bundled ffmpeg lists
+    // cuda/vaapi and the hardware encoders, but the driver may be missing or
+    // the device unreachable (headless / sandboxed session, no such GPU at
+    // all), which only shows up when a hardware decode is really attempted.
+    // The answer is cached for the process lifetime; GpuBackend::None means
+    // the software pipeline.
+    static GpuBackend gpuBackend();
+
+    // True once gpuBackend() has run (the probe result is cached). The stream
+    // handler uses this to keep the - never on the server thread - probe off
+    // the event loop: while it is false the probe runs on a pool thread and
+    // the stream starts from the queued call; while it is true the cached
+    // answer is used immediately.
+    static bool gpuProbeDone();
+
     // Duration of `input` in seconds, or 0.0 when it cannot be determined.
     //
     // The transcode stream is a fragmented MP4 muxed with empty_moov so it can
@@ -49,7 +71,10 @@ public:
 
     // Builds the ffmpeg argument list (WITHOUT the program name) that transcodes
     // `input` to a browser-playable H.264 (libx264) + AAC fragmented MP4 written
-    // to stdout. Pure / deterministic so it can be unit-tested.
+    // to stdout. Video is capped at 1080p height: oversized sources (SBS / VR
+    // rips) make browser decoders trap and take the player page down with them
+    // (see the -vf scale cap in the implementation). Pure / deterministic so it
+    // can be unit-tested.
     //
     // `startSeconds` > 0 makes ffmpeg start the transcode at that position of
     // the input (-ss BEFORE -i: a fast demuxer seek - it jumps to the nearest
@@ -61,7 +86,13 @@ public:
     // The muxed stream's timestamps always start at 0 again - the player adds
     // the offset itself (VideoService.positionOffsetSecs) so the timeline, heat
     // map and position reports stay correct.
-    static QStringList buildTranscodeArgs(const QString& input, double startSeconds = 0.0);
+    //
+    // `backend` switches to a hardware pipeline (see gpuBackend): Nvidia uses
+    // cuda decode + scale_cuda + h264_nvenc, Vaapi uses VAAPI decode +
+    // scale_vaapi + h264_vaapi. The default GpuBackend::None keeps the
+    // software pipeline that runs everywhere.
+    static QStringList buildTranscodeArgs(const QString& input, double startSeconds = 0.0,
+                                          GpuBackend backend = GpuBackend::None);
 
     // LD_LIBRARY_PATH value for the ffmpeg child process (directories joined
     // with ':').
@@ -94,7 +125,8 @@ public:
                                     std::function<void(QByteArray)> onChunk,
                                     std::function<void(int exitCode, QProcess::ExitStatus status)> onFinished,
                                     std::function<bool()> isCanceled = nullptr,
-                                    double startSeconds = 0.0);
+                                    double startSeconds = 0.0,
+                                    GpuBackend backend = GpuBackend::None);
 };
 
 #endif // TRANSCODER_H

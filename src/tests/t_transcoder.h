@@ -20,6 +20,9 @@ private slots:
     void buildTranscodeArgsHasNoStrayArguments();
     void buildTranscodeArgsWithStartSecondsSeeksTheInput();
     void buildTranscodeArgsWithoutStartSecondsHasNoSeekFlags();
+    void buildTranscodeArgsCapsResolutionForBrowserDecoders();
+    void buildTranscodeArgsWithGpuUsesNvdecAndNvenc();
+    void buildTranscodeArgsWithVaapiBackendUsesVaapiDecodeAndEncode();
     void ffmpegLookupIsSelfConsistent();
     void librarySearchPathsIsWellFormed();
 };

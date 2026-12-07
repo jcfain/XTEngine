@@ -40,6 +40,20 @@ static void sigpipeDiagnosticHandler(int)
 }
 #endif
 
+#ifndef Q_OS_WIN
+// Resident set size of this process in MiB, for the event-loop heartbeat.
+qint64 residentMemoryMiB()
+{
+    QFile statm("/proc/self/statm");
+    if(!statm.open(QIODevice::ReadOnly))
+        return -1;
+    const QStringList fields = QString::fromLatin1(statm.readAll()).split(' ', Qt::SkipEmptyParts);
+    if(fields.size() < 2)
+        return -1;
+    return fields.at(1).toLongLong() * sysconf(_SC_PAGESIZE) / (1024 * 1024);
+}
+#endif
+
 HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *parent) : QObject(parent)
 {
 #ifndef Q_OS_WIN
@@ -444,6 +458,32 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
 
     _server->route("/<arg>", QHttpServerRequest::Method::Get,  this, &HttpHandler::handleFile);
 
+    // Event-loop heartbeat. The transcode stream pushes chunks from ffmpeg's
+    // readyRead on this thread, some sync paths block it (waitForFinished), and
+    // QHttpServerResponder exposes no backpressure at all - a transcode that
+    // outruns the browser buffers without limit in the socket layer. If this
+    // loop ever stalls, every HTTP client sees late, bursty traffic (the
+    // player's 1s state POST, the sync ticks), so measure it instead of
+    // guessing: warn on any lag over a quarter second, and report resident
+    // memory every ten seconds so unbounded buffering shows up early.
+    {
+        QTimer* heartbeat = new QTimer(this);
+        auto lastTick = std::make_shared<qint64>(QDateTime::currentMSecsSinceEpoch());
+        auto ticks = std::make_shared<int>(0);
+        connect(heartbeat, &QTimer::timeout, this, [heartbeat, lastTick, ticks]() {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const qint64 lag = now - *lastTick - 1000;
+            *lastTick = now;
+            if(lag > 250)
+                LogHandler::Warn("HttpHandler: event loop stalled for " + QString::number(lag) + " ms");
+            if(++(*ticks) % 10 == 0) {
+#ifndef Q_OS_WIN
+                LogHandler::Debug("HttpHandler: loop healthy, resident memory " + QString::number(residentMemoryMiB()) + " MiB");
+#endif
+            }
+        });
+        heartbeat->start(1000);
+    }
 }
 bool HttpHandler::listen()
 {
@@ -1909,28 +1949,115 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
     // Hand it to a shared_ptr that the process callbacks capture.
     auto res = std::make_shared<QHttpServerResponder>(std::move(responder));
 
-    QHttpHeaders headers;
-    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp4");
-    headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-    res->writeBeginChunked(headers, QHttpServerResponse::StatusCode::Ok);
-
-    Transcoder::startTranscode(filename, this,
-        [res](QByteArray data) {
-            if(res->isResponseCanceled())
-                return;
-            res->writeChunk(data);
-        },
-        [res, filename](int exitCode, QProcess::ExitStatus status) {
-            if(res->isResponseCanceled())
-                return;
-            if(status != QProcess::NormalExit || exitCode != 0)
-                LogHandler::Warn(QString("Transcode of %1 ended with exit code %2").arg(filename).arg(exitCode));
-            res->writeEndChunked(QByteArray());
-        },
-        [res]() {
-            return res->isResponseCanceled();
-        },
-        startSeconds);
+    // The chunked response headers are held back until the first encoded byte
+    // arrives: a GPU pipeline that cannot start on this host (driver missing,
+    // device unreachable, codec NVDEC does not cover) dies before producing a
+    // single byte, and only while the response is still a plain status line can
+    // it be retried with the software pipeline as if nothing had happened.
+    struct StreamContext {
+        QHttpHeaders headers;
+        bool headersSent = false;
+        bool gotData = false;
+        bool softwareRetried = false;
+        std::function<void(Transcoder::GpuBackend)> start;
+        // Delivery telemetry for the live stream: the server log otherwise says
+        // nothing about a running transcode, so a choppy playback session cannot
+        // be correlated with what the server was actually sending.
+        QElapsedTimer elapsed;
+        qint64 bytesSent = 0;
+        qint64 chunks = 0;
+        qint64 lastLogMs = 0;
+    };
+    auto ctx = std::make_shared<StreamContext>();
+    ctx->headers.append(QHttpHeaders::WellKnownHeader::ContentType, "video/mp4");
+    ctx->headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    ctx->start = [res, ctx, filename, startSeconds, this](Transcoder::GpuBackend backend) {
+        LogHandler::Debug(QString("Transcode stream start: %1 (backend %2, from %3s)")
+            .arg(filename)
+            .arg(backend == Transcoder::GpuBackend::Nvidia ? QStringLiteral("NVDEC+NVENC")
+                 : backend == Transcoder::GpuBackend::Vaapi ? QStringLiteral("VAAPI")
+                 : QStringLiteral("software"))
+            .arg(startSeconds));
+        ctx->elapsed.start();
+        Transcoder::startTranscode(filename, this,
+            [res, ctx](QByteArray data) {
+                if(res->isResponseCanceled())
+                    return;
+                if(!ctx->headersSent) {
+                    res->writeBeginChunked(ctx->headers, QHttpServerResponse::StatusCode::Ok);
+                    ctx->headersSent = true;
+                }
+                ctx->gotData = true;
+                ctx->bytesSent += data.size();
+                ++ctx->chunks;
+                // Every 5 s of stream: how much has gone out and at what rate.
+                // A rate that collapses mid-playback means the server side
+                // starved; a steady rate with choppy video means the browser
+                // side (decode/buffer) is the problem.
+                const qint64 nowMs = ctx->elapsed.elapsed();
+                if (nowMs - ctx->lastLogMs >= 5000) {
+                    ctx->lastLogMs = nowMs;
+                    const double mib = double(ctx->bytesSent) / (1024.0 * 1024.0);
+                    const double secs = double(nowMs) / 1000.0;
+                    LogHandler::Debug(QString("Transcode stream: %1 MiB in %2 s (%3 MiB/s, %4 chunks)")
+                        .arg(mib, 0, 'f', 1).arg(secs, 0, 'f', 1).arg(mib / secs, 0, 'f', 2).arg(ctx->chunks));
+                }
+                res->writeChunk(data);
+            },
+            [res, ctx, filename, backend](int exitCode, QProcess::ExitStatus status) {
+                if(res->isResponseCanceled())
+                    return;
+                LogHandler::Debug(QString("Transcode stream finished: exit %1 (%2), %3 MiB in %4 chunks over %5 s")
+                    .arg(exitCode)
+                    .arg(status == QProcess::NormalExit ? QStringLiteral("normal exit") : QStringLiteral("crashed"))
+                    .arg(double(ctx->bytesSent) / (1024.0 * 1024.0), 0, 'f', 1)
+                    .arg(ctx->chunks)
+                    .arg(double(ctx->elapsed.elapsed()) / 1000.0, 0, 'f', 1));
+                if(!ctx->gotData) {
+                    if(backend != Transcoder::GpuBackend::None && !ctx->softwareRetried) {
+                        LogHandler::Warn(QString("Transcode of %1 produced no data on the GPU pipeline; retrying in software.").arg(filename));
+                        ctx->softwareRetried = true;
+                        ctx->start(Transcoder::GpuBackend::None);
+                        return;
+                    }
+                    if(!ctx->headersSent) {
+                        LogHandler::Error(QString("Transcode of %1 produced no data.").arg(filename));
+                        res->write(QHttpServerResponse::StatusCode::InternalServerError);
+                    } else {
+                        // Qt's writeEndChunked() runs its argument through
+                        // writeChunk(), which warns on empty data ("Chunk must
+                        // have length > 0") before writing the terminator -
+                        // the warning is cosmetic, the response ends correctly.
+                        res->writeEndChunked(QByteArray());
+                    }
+                    return;
+                }
+                if(status != QProcess::NormalExit || exitCode != 0)
+                    LogHandler::Warn(QString("Transcode of %1 ended with exit code %2").arg(filename).arg(exitCode));
+                res->writeEndChunked(QByteArray());
+            },
+            [res]() {
+                return res->isResponseCanceled();
+            },
+            startSeconds, backend);
+    };
+    // The probe shells out to ffmpeg and must not run on the server thread:
+    // on the first stream request of a process it would stall every other
+    // request - including this one - for as long as the probe takes, while
+    // the browser waits for the first byte. Probe on a pool thread and start
+    // the stream from the queued call below; the response has not sent its
+    // headers yet, so deferring the first byte is invisible to the client.
+    // Later requests read the cached answer and start immediately.
+    if (Transcoder::gpuProbeDone()) {
+        ctx->start(Transcoder::gpuBackend());
+    } else {
+        (void)QtConcurrent::run([this, ctx]() {
+            const Transcoder::GpuBackend backend = Transcoder::gpuBackend();
+            QMetaObject::invokeMethod(this, [ctx, backend]() {
+                ctx->start(backend);
+            }, Qt::QueuedConnection);
+        });
+    }
 }
 
 

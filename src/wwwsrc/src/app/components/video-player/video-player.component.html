@@ -44,6 +44,12 @@
     <div class="spinner"></div>
   </div>
 
+  <!-- Debug playback stats (only with ?stats=1 in the page URL); the text is
+       written directly to the DOM by startStatsOverlay, outside Angular. -->
+  @if (statsEnabled) {
+    <div #statsOverlay class="playback-stats"></div>
+  }
+
   <!-- <div class="top-controls" [class.hide]="!controlsVisible">
   <span class="video-name"></span>
 </div> -->
@@ -217,6 +223,15 @@
             </span>
             <svg class="subtitle-cc-icon"><use href="#cc"></use></svg>
             <span>Subtitles</span>
+          </button>
+          <button class="media-popover-item" (click)="togglePlaybackStats()">
+            <span class="subtitle-checkbox" [class.subtitle-checkbox--checked]="statsEnabled">
+              @if (statsEnabled) {
+              <svg class="subtitle-check"><use href="#check"></use></svg>
+              }
+            </span>
+            <svg class="player-button-icon"><use href="#equalizer"></use></svg>
+            <span>Playback stats</span>
           </button>
           <button class="media-popover-item" (click)="openMediaSettings()">
             <svg class="player-button-icon"><use href="#media-settings"></use></svg>

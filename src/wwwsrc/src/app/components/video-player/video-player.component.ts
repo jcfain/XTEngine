@@ -42,6 +42,9 @@ import { AlertService } from '../../services/alert.service';
 })
 export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('videoNode', { static: false }) videoNodeRef!: ElementRef<HTMLVideoElement>;
+  // Debug playback stats overlay (?stats=1 in the page URL); see
+  // startStatsOverlay. Rendered only while the gate is on.
+  @ViewChild('statsOverlay', { static: false }) statsOverlayRef?: ElementRef<HTMLDivElement>;
   @ViewChild('progressInput', { static: false }) progressBarNodeRef!: ElementRef<HTMLVideoElement>;
   @ViewChild('progressTooltip', { static: false }) seekToolTipNodeRef!: ElementRef<HTMLVideoElement>;
   @ViewChild('heatmapLine', { static: false }) heatmapLineRef?: ElementRef<HTMLDivElement>;
@@ -122,6 +125,16 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     return !this.disableHeatmap && this.heatmapSvg !== null;
   }
   disableFullscreenMediaList = false;
+  // Debug playback stats overlay. Driven by the persisted "playbackStats"
+  // local setting, toggled from the media popover in the player controls;
+  // ?stats=1 in the page URL force-enables it as well (handy from a script,
+  // or when the controls are not reachable). See startStatsOverlay.
+  get statsEnabled(): boolean {
+    return this.statsSetting || new URLSearchParams(window.location.search).has('stats');
+  }
+  private statsSetting = false;
+  // Stats overlay tick handle (see startStatsOverlay).
+  private statsTimerId: any = null;
 
   private playRateFocusedAndPinned = false;
 
@@ -246,6 +259,18 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       this.localSettingsService.volume$.subscribe(v => this.m_volume = v),
       this.localSettingsService.mute$.subscribe(v => this.muted = v),
       this.localSettingsService.disableHeatmap$.subscribe(v => this.disableHeatmap = v),
+      this.localSettingsService.playbackStats$.subscribe(v => {
+        this.statsSetting = v;
+        // Start/stop live: the toggle sits in the controls popover, so it can
+        // be flipped while a video is playing. The BehaviorSubject fires once
+        // immediately here - before the view exists - and startStatsOverlay
+        // guards on that (ngAfterViewInit retries once the node is there).
+        if (v) {
+          this.startStatsOverlay();
+        } else {
+          this.stopStatsOverlay();
+        }
+      }),
       this.localSettingsService.disableFullScreenMediaList$.subscribe(v => this.disableFullscreenMediaList = v),
       this.messageHandlerService.heatmap$.subscribe(v => this.setHeatmapSvg(v)),
       this.mediaListService.mediaListDisplayed$.subscribe(list => {
@@ -291,6 +316,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.trackControlsHeight(this.bottomControlsQuery, this.bottomControlsState, '--video-controls-height', VideoPlayerComponent.bottomControlsVisualHeight);
     this.trackControlsHeight(this.topControlsQuery, this.topControlsState, '--video-top-controls-height');
     this.startHeatmapLineUpdates();
+    if (this.statsEnabled) {
+      this.startStatsOverlay();
+    }
   }
 
   ngOnDestroy(): void {
@@ -306,6 +334,77 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     this.topControlsState.observer?.disconnect();
     this.topControlsState.observer = null;
     this.stopHeatmapLineUpdates();
+    this.stopStatsOverlay();
+  }
+
+  // Debug playback stats overlay (?stats=1). Once per second it writes, into a
+  // corner of the player: which source the element is ACTUALLY playing (the
+  // direct /media URL or the server transcode), how many seconds are buffered
+  // ahead, the real rendered frame rate (requestVideoFrameCallback fires once
+  // per frame the compositor presents - the honest "is the renderer keeping
+  // up" number), Chromium's dropped-frame counters and the decoded resolution.
+  // A choppy session then tells itself apart without a devtools session:
+  //   ahead shrinking      -> the server/network is starving the element
+  //   ahead healthy, fps low, dropped climbing -> the renderer/decode is
+  //   src = /media/...     -> the element never switched to the transcode
+  // Written straight to the DOM outside Angular (like the heat map line), so
+  // the tick costs no change detection.
+  private startStatsOverlay(): void {
+    if (this.statsTimerId !== null) {
+      return;
+    }
+    const video = this.videoNodeRef?.nativeElement;
+    if (!video) {
+      // View not ready yet (the settings subscription fires before
+      // ngAfterViewInit); ngAfterViewInit retries once the node exists.
+      return;
+    }
+    this.ngZone.runOutsideAngular(() => {
+      let rvfcCount = 0;
+      // Rendered frames per second over the last tick. Re-armed per frame;
+      // while paused (or between sources) no frames are presented and the
+      // rate reads 0, which is the point.
+      const videoAny = video as any;
+      if (typeof videoAny.requestVideoFrameCallback === 'function') {
+        const countFrame = (): void => {
+          rvfcCount++;
+          videoAny.requestVideoFrameCallback(countFrame);
+        };
+        videoAny.requestVideoFrameCallback(countFrame);
+      }
+      let lastTickAt = performance.now();
+      this.statsTimerId = setInterval(() => {
+        const now = performance.now();
+        const fps = (rvfcCount * 1000) / (now - lastTickAt);
+        rvfcCount = 0;
+        lastTickAt = now;
+        const quality = typeof video.getVideoPlaybackQuality === 'function'
+          ? video.getVideoPlaybackQuality() : null;
+        const ahead = video.buffered.length
+          ? video.buffered.end(video.buffered.length - 1) - video.currentTime : -1;
+        // Strip the origin so the line stays short: /transcode/... vs /media/...
+        // is the whole point of the first line.
+        const src = (video.currentSrc || '(none)').replace(/^https?:\/\/[^/]+/, '');
+        const lines = [
+          'src ' + src,
+          't ' + video.currentTime.toFixed(2) + '  rate ' + video.playbackRate.toFixed(2),
+          'ahead ' + (ahead < 0 ? 'n/a' : ahead.toFixed(2)) + 's  fps ' + fps.toFixed(1),
+          'dropped ' + (quality ? quality.droppedVideoFrames : '?') + '/' + (quality ? quality.totalVideoFrames : '?'),
+          'readyState ' + video.readyState + '  ' + video.videoWidth + 'x' + video.videoHeight,
+        ];
+        const el = this.statsOverlayRef?.nativeElement;
+        if (el) {
+          el.textContent = lines.join('\n');
+        }
+      }, 1000);
+    });
+  }
+
+  private stopStatsOverlay(): void {
+    if (this.statsTimerId !== null) {
+      clearInterval(this.statsTimerId);
+      this.statsTimerId = null;
+    }
   }
 
   // Moves the heat map's blue progress line with requestAnimationFrame
@@ -936,6 +1035,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
     if (track) {
       track.mode = this.subtitleEnabled ? 'showing' : 'hidden';
     }
+  }
+
+  // Toggles the debug playback stats overlay (persisted local setting; see
+  // startStatsOverlay). The popover checkbox mirrors statsEnabled.
+  togglePlaybackStats(): void {
+    this.localSettingsService.setPlaybackStats(!this.statsSetting);
   }
 
   openAltScripts(): void {

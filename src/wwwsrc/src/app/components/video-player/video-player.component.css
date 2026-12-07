@@ -964,3 +964,20 @@ button.video-control.pinned {
     height: 16px;
     flex-shrink: 0;
 }
+
+/* Debug playback stats overlay (?stats=1): top-left of the video container,
+   above everything, never intercepts pointer events. */
+.playback-stats {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 400;
+    padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.65);
+    color: #00ff00;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: pre;
+    pointer-events: none;
+}

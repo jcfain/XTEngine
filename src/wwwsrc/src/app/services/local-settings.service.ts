@@ -82,6 +82,15 @@ export class LocalSettingsService {
     private disableHeatmapSubject = new BehaviorSubject<boolean>(this.disableHeatmapDefault);
     disableHeatmap$: Observable<boolean> = this.disableHeatmapSubject.asObservable();
 
+    // Debug playback stats overlay: source, buffered-ahead, rendered fps and
+    // dropped frames in the corner of the player (see the video player's
+    // startStatsOverlay). Toggled from the media popover in the player
+    // controls; ?stats=1 in the page URL force-enables it as well.
+    readonly playbackStatsDefault = false;
+    private playbackStatsKey = "playbackStats";
+    private playbackStatsSubject = new BehaviorSubject<boolean>(this.playbackStatsDefault);
+    playbackStats$: Observable<boolean> = this.playbackStatsSubject.asObservable();
+
     // Animated (GIF/WebP) media item thumbs only animate while hovered.
     // Unchecked restores the old behavior of animating as soon as shown.
     // Touch devices (headsets, phones) have no hover - tapping an item plays
@@ -139,6 +148,7 @@ export class LocalSettingsService {
         this.selectedOuputDeviceSubject.next(this.getFromLocalStorage(this.selectedOuputDeviceKey, this.selectedOuputDeviceDefault));
         this.externalStreamingSubject.next(this.getFromLocalStorage(this.externalStreamingKey, this.externalStreamingDefault));
         this.disableHeatmapSubject.next(this.getFromLocalStorage(this.disableHeatmapKey, this.disableHeatmapDefault));
+        this.playbackStatsSubject.next(this.getFromLocalStorage(this.playbackStatsKey, this.playbackStatsDefault));
         this.animateGifsOnHoverSubject.next(this.getFromLocalStorage(this.animateGifsOnHoverKey, this.animateGifsOnHoverDefault));
         this.enableTextToSpeechSubject.next(this.getFromLocalStorage(this.enableTextToSpeechKey, this.enableTextToSpeechDefault));
         this.selectedVoiceIndexSubject.next(this.getFromLocalStorage(this.selectedVoiceIndexKey, this.selectedVoiceIndexDefault));
@@ -239,6 +249,11 @@ export class LocalSettingsService {
     setDisableHeatmap(value: boolean): void {
         this.setToLocalStorage(this.disableHeatmapKey, value);
         this.disableHeatmapSubject.next(value);
+    }
+
+    setPlaybackStats(value: boolean): void {
+        this.setToLocalStorage(this.playbackStatsKey, value);
+        this.playbackStatsSubject.next(value);
     }
 
     setAnimateGifsOnHover(value: boolean): void {
