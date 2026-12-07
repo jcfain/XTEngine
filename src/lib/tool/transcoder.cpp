@@ -26,8 +26,10 @@ QString Transcoder::findFFmpegPath()
             return envOverride;
 
         // 2) Bundled next to the application binary (AppImage / codec pack).
+        //    Windows binaries carry the .exe suffix - probe both names.
         const QString appDir = QCoreApplication::applicationDirPath();
-        for (const QString& candidate : { appDir + "/ffmpeg", appDir + "/bin/ffmpeg" }) {
+        for (const QString& candidate : { appDir + "/ffmpeg", appDir + "/ffmpeg.exe",
+                                          appDir + "/bin/ffmpeg", appDir + "/bin/ffmpeg.exe" }) {
             if (isExecutable(candidate))
                 return candidate;
         }
@@ -41,15 +43,21 @@ QString Transcoder::findFFmpegPath()
         const QStringList ldDirs = QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH")).split(':', Qt::SkipEmptyParts);
         searchDirs += ldDirs;
         for (const QString& dir : searchDirs) {
-            const QString candidate = QDir(dir).absoluteFilePath("../bin/ffmpeg");
-            if (isExecutable(candidate))
-                return QFileInfo(candidate).absoluteFilePath();
+            for (const QString& name : { QStringLiteral("../bin/ffmpeg"), QStringLiteral("../bin/ffmpeg.exe") }) {
+                const QString candidate = QDir(dir).absoluteFilePath(name);
+                if (isExecutable(candidate))
+                    return QFileInfo(candidate).absoluteFilePath();
+            }
         }
 
-        // 4) System PATH.
-        const QString onPath = QStandardPaths::findExecutable("ffmpeg");
-        if (isExecutable(onPath))
-            return onPath;
+        // 4) System PATH. Probe both names: QStandardPaths::findExecutable
+        //    resolves PATHEXT on Windows, but a stricter lookup would miss a
+        //    bare ffmpeg.exe entry.
+        for (const QString& name : { QStringLiteral("ffmpeg"), QStringLiteral("ffmpeg.exe") }) {
+            const QString onPath = QStandardPaths::findExecutable(name);
+            if (isExecutable(onPath))
+                return onPath;
+        }
 
         return QString();
     }();
@@ -70,14 +78,35 @@ struct FFmpegRun {
     QString stdErr;
 };
 
+// Gives the ffmpeg child the loader environment its platform needs. On Unix
+// the codec pack's libraries are found through LD_LIBRARY_PATH (the CLI
+// carries no usable RPATH - see librarySearchPaths()). On Windows the loader
+// resolves DLLs from the executable's own directory and from PATH only, and
+// the codec pack ships its DLLs in CODEC_LIB_DIR / ../lib rather than beside
+// the CLI, so those directories go onto PATH. macOS dyld ignores both
+// variables for protected processes and the mac codec pack is @rpath-linked -
+// nothing to do there.
+void applyChildLoaderEnv(QProcessEnvironment& env)
+{
+#if defined(Q_OS_WIN)
+    QStringList dirs = Transcoder::librarySearchPaths().split(QDir::listSeparator(), Qt::SkipEmptyParts);
+    const QString inherited = QString::fromLocal8Bit(qgetenv("PATH"));
+    if (!inherited.isEmpty())
+        dirs << inherited.split(QDir::listSeparator(), Qt::SkipEmptyParts);
+    env.insert(QStringLiteral("PATH"), dirs.join(QDir::listSeparator()));
+#else
+    env.insert(QStringLiteral("LD_LIBRARY_PATH"), Transcoder::librarySearchPaths());
+#endif
+}
+
 FFmpegRun runFFmpegCapture(const QStringList& args, int timeoutMs = 15000)
 {
     FFmpegRun run;
     QProcess proc;
     proc.setProcessChannelMode(QProcess::SeparateChannels);
-    // Same loader setup as the transcode child - see librarySearchPaths().
+    // Same loader setup as the transcode child - see applyChildLoaderEnv().
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"), Transcoder::librarySearchPaths());
+    applyChildLoaderEnv(env);
     proc.setProcessEnvironment(env);
     proc.start(Transcoder::findFFmpegPath(), args);
     if (!proc.waitForStarted(5000) || !proc.waitForFinished(timeoutMs)) {
@@ -121,14 +150,29 @@ bool probeHardwareChain(Transcoder::GpuBackend backend, const QString& probeFile
     if (backend == Transcoder::GpuBackend::Nvidia) {
         args << QStringLiteral("-hwaccel") << QStringLiteral("cuda")
              << QStringLiteral("-hwaccel_output_format") << QStringLiteral("cuda");
+    } else if (backend == Transcoder::GpuBackend::VideoToolbox) {
+        args << QStringLiteral("-hwaccel") << QStringLiteral("videotoolbox")
+             << QStringLiteral("-hwaccel_output_format") << QStringLiteral("videotoolbox");
     } else {
         args << QStringLiteral("-hwaccel") << QStringLiteral("vaapi")
              << QStringLiteral("-hwaccel_output_format") << QStringLiteral("vaapi");
     }
-    args << QStringLiteral("-i") << probeFile
-         << QStringLiteral("-vf") << hardwareFilterChain(backend);
+    args << QStringLiteral("-i") << probeFile;
+    // No filter for the VT chain: FFmpeg has no scale/vpp filter for VT
+    // surfaces (only cuda/vaapi/qsv/amf have one), so the probe exercises the
+    // zero-copy decode -> encode path exactly as the transcode runs it. The
+    // 1080p cap / even dimensions are routed upstream by effectiveBackend().
+    if (backend != Transcoder::GpuBackend::VideoToolbox) {
+        args << QStringLiteral("-vf") << hardwareFilterChain(backend);
+    }
     if (backend == Transcoder::GpuBackend::Nvidia) {
         args << QStringLiteral("-c:v") << QStringLiteral("h264_nvenc");
+    } else if (backend == Transcoder::GpuBackend::VideoToolbox) {
+        // Bitrate mode: the VT encoder rejects qscale on most macOS versions
+        // ("use -b:v bitrate instead"), and 10 Mbps matches the software
+        // -crf 23 / NVENC cq23 target.
+        args << QStringLiteral("-c:v") << QStringLiteral("h264_videotoolbox")
+             << QStringLiteral("-b:v") << QStringLiteral("10M");
     } else {
         // CQP is the one rate-control mode every VAAPI driver implements;
         // qp 23 is the VAAPI counterpart of the software -crf 23. The mode
@@ -153,7 +197,9 @@ bool probeHardwareChain(Transcoder::GpuBackend backend, const QString& probeFile
         }
         LogHandler::Warn("Transcoder: " + (backend == Transcoder::GpuBackend::Nvidia
                                                ? QStringLiteral("cuda")
-                                               : QStringLiteral("vaapi"))
+                                               : backend == Transcoder::GpuBackend::VideoToolbox
+                                                     ? QStringLiteral("videotoolbox")
+                                                     : QStringLiteral("vaapi"))
                          + " hardware chain unusable (" + (reason.isEmpty() ? QStringLiteral("no detail") : reason) + ")");
     }
     return run.exitCode == 0;
@@ -214,9 +260,23 @@ Transcoder::GpuBackend Transcoder::gpuBackend()
         if (hwaccels.stdOut.contains(QLatin1String("cuda")) && encoders.stdOut.contains(QLatin1String("h264_nvenc"))
             && probeHardwareChain(GpuBackend::Nvidia, probe)) {
             backend = GpuBackend::Nvidia;
-        } else if (hwaccels.stdOut.contains(QLatin1String("vaapi")) && encoders.stdOut.contains(QLatin1String("h264_vaapi"))
-                   && probeHardwareChain(GpuBackend::Vaapi, probe)) {
+        }
+#if defined(Q_OS_LINUX)
+        // VAAPI is the AMD/Intel chain and exists on Linux (and BSD) only. On
+        // Windows / macOS the functional probe would fail by definition, so
+        // skip it there instead of spawning a doomed ffmpeg and logging an
+        // "unusable" warning on every first run.
+        else if (hwaccels.stdOut.contains(QLatin1String("vaapi")) && encoders.stdOut.contains(QLatin1String("h264_vaapi"))
+                 && probeHardwareChain(GpuBackend::Vaapi, probe)) {
             backend = GpuBackend::Vaapi;
+        }
+#endif
+        // VideoToolbox (macOS): no OS guard needed - the -hwaccels / -encoders
+        // lists above already exclude it on every other platform, because the
+        // SDK headers only exist on macOS.
+        else if (hwaccels.stdOut.contains(QLatin1String("videotoolbox")) && encoders.stdOut.contains(QLatin1String("h264_videotoolbox"))
+                 && probeHardwareChain(GpuBackend::VideoToolbox, probe)) {
+            backend = GpuBackend::VideoToolbox;
         }
         QFile::remove(probe);
     }
@@ -227,6 +287,9 @@ Transcoder::GpuBackend Transcoder::gpuBackend()
     case GpuBackend::Vaapi:
         LogHandler::Info("Transcoder: GPU pipeline available (VAAPI); transcodes will use it.");
         break;
+    case GpuBackend::VideoToolbox:
+        LogHandler::Info("Transcoder: GPU pipeline available (VideoToolbox); transcodes will use it.");
+        break;
     default:
         break;
     }
@@ -236,24 +299,41 @@ Transcoder::GpuBackend Transcoder::gpuBackend()
     return backend;
 }
 
-double Transcoder::probeDuration(const QString& input)
-{
-    // Cached per file, keyed on the path AND its mtime and size. Probing spawns
-    // a process, so the result is worth keeping - but the duration of a given
-    // PATH is not stable: the library tracks items by file name, so replacing a
-    // video with a different file of the same name is a normal occurrence, and
-    // a path-only key would serve the stale duration until the server restarts.
-    // Keying on the stat means a replaced file is simply re-probed. Failures
-    // are cached too (as 0.0) so an unprobeable file is not re-probed on every
-    // request.
-    struct CacheEntry {
-        qint64 mtime = 0;
-        qint64 size = 0;
-        double seconds = 0.0;
-    };
-    static QHash<QString, CacheEntry> cache;
-    static QMutex mutex;
+namespace {
+// What a single ffmpeg -i run tells us about a file: duration AND resolution.
+struct ProbeInfo {
+    qint64 mtime = 0;
+    qint64 size = 0;
+    double seconds = 0.0;
+    int width = 0;
+    int height = 0;
+};
 
+// The cache and its mutex at file scope so probeInfoCached() can read them
+// without triggering a probe.
+QHash<QString, ProbeInfo>& probeCache()
+{
+    static QHash<QString, ProbeInfo> cache;
+    return cache;
+}
+QMutex& probeCacheMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+} // namespace
+
+// One ffmpeg -i run fills the cache entry for `input` (duration AND
+// resolution). Cached per file, keyed on the path AND its mtime and size.
+// Probing spawns a process, so the result is worth keeping - but the duration
+// of a given PATH is not stable: the library tracks items by file name, so
+// replacing a video with a different file of the same name is a normal
+// occurrence, and a path-only key would serve the stale duration until the
+// server restarts. Keying on the stat means a replaced file is simply
+// re-probed. Failures are cached too (as zeros) so an unprobeable file is not
+// re-probed on every request.
+static void probeFileInfo(const QString& input, ProbeInfo& out)
+{
     // Stat BEFORE probing, so the entry records the identity of the file whose
     // duration was actually measured. Statting after would store the NEW file's
     // mtime against the OLD file's duration, and every later call would then
@@ -263,22 +343,26 @@ double Transcoder::probeDuration(const QString& input)
     const qint64 mtime = info.lastModified().toSecsSinceEpoch();
     const qint64 size = info.size();
     {
-        QMutexLocker locker(&mutex);
-        const auto it = cache.constFind(key);
-        if (it != cache.constEnd() && it->mtime == mtime && it->size == size)
-            return it->seconds;
+        QMutexLocker locker(&probeCacheMutex());
+        const auto it = probeCache().constFind(key);
+        if (it != probeCache().constEnd() && it->mtime == mtime && it->size == size) {
+            out = *it;
+            return;
+        }
     }
 
-    double seconds = 0.0;
-    const QString ffmpeg = findFFmpegPath();
+    ProbeInfo fresh;
+    fresh.mtime = mtime;
+    fresh.size = size;
+    const QString ffmpeg = Transcoder::findFFmpegPath();
     if (ffmpeg.isEmpty()) {
-        LogHandler::Warn("Transcoder: cannot probe duration, no ffmpeg binary found.");
+        LogHandler::Warn("Transcoder: cannot probe media info, no ffmpeg binary found.");
     } else {
         QProcess proc;
         proc.setProcessChannelMode(QProcess::SeparateChannels);
-        // Same loader setup as the transcode child - see librarySearchPaths().
+        // Same loader setup as the transcode child - see applyChildLoaderEnv().
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert(QStringLiteral("LD_LIBRARY_PATH"), librarySearchPaths());
+        applyChildLoaderEnv(env);
         proc.setProcessEnvironment(env);
 
         // No output file: ffmpeg prints the input information (including the
@@ -295,7 +379,17 @@ double Transcoder::probeDuration(const QString& input)
                 const double h = match.captured(1).toDouble();
                 const double m = match.captured(2).toDouble();
                 const double s = match.captured(3).toDouble();
-                seconds = h * 3600.0 + m * 60.0 + s;
+                fresh.seconds = h * 3600.0 + m * 60.0 + s;
+            }
+            //   Stream #0:0(und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(...), 1920x1080 [...]
+            // The resolution feeds effectiveBackend()'s zero-copy routing; the
+            // first WxH after "Video:" is the encoded frame size.
+            static const QRegularExpression resolutionRe(
+                QStringLiteral("Video:.*?(\\d{2,5})x(\\d{2,5})"));
+            const QRegularExpressionMatch resMatch = resolutionRe.match(err);
+            if (resMatch.hasMatch()) {
+                fresh.width = resMatch.captured(1).toInt();
+                fresh.height = resMatch.captured(2).toInt();
             }
         } else {
             LogHandler::Warn("Transcoder: duration probe timed out for " + input);
@@ -303,13 +397,62 @@ double Transcoder::probeDuration(const QString& input)
         }
     }
 
-    if (seconds <= 0.0) {
+    QMutexLocker locker(&probeCacheMutex());
+    probeCache().insert(key, fresh);
+    out = fresh;
+}
+
+double Transcoder::probeDuration(const QString& input)
+{
+    ProbeInfo info;
+    probeFileInfo(input, info);
+    if (info.seconds <= 0.0) {
         LogHandler::Warn("Transcoder: could not determine duration of " + input);
     }
+    return info.seconds;
+}
 
-    QMutexLocker locker(&mutex);
-    cache.insert(key, CacheEntry{mtime, size, seconds});
-    return seconds;
+bool Transcoder::probeResolution(const QString& input, int& width, int& height)
+{
+    ProbeInfo info;
+    probeFileInfo(input, info);
+    if (info.width <= 0 || info.height <= 0)
+        return false;
+    width = info.width;
+    height = info.height;
+    return true;
+}
+
+bool Transcoder::probeInfoCached(const QString& input)
+{
+    const QFileInfo info(input);
+    const qint64 mtime = info.lastModified().toSecsSinceEpoch();
+    const qint64 size = info.size();
+    QMutexLocker locker(&probeCacheMutex());
+    const auto it = probeCache().constFind(info.absoluteFilePath());
+    return it != probeCache().constEnd() && it->mtime == mtime && it->size == size;
+}
+
+Transcoder::GpuBackend Transcoder::effectiveBackend(const QString& input, GpuBackend backend)
+{
+    if (backend != GpuBackend::VideoToolbox)
+        return backend;
+    // The VT chain is zero-copy: FFmpeg has no scale filter for VT surfaces,
+    // so the chain cannot apply the 1080p-height decoder-safety cap nor force
+    // the even dimensions H.264 4:2:0 needs. Route anything that does not fit
+    // straight to the software pipeline, whose software scale applies both.
+    int width = 0;
+    int height = 0;
+    if (!probeResolution(input, width, height)) {
+        LogHandler::Debug("Transcoder: cannot resolve source dimensions; VideoToolbox chain skipped, using software.");
+        return GpuBackend::None;
+    }
+    if (height > 1080 || (width % 2) != 0 || (height % 2) != 0) {
+        LogHandler::Debug(QString("Transcoder: source %1x%2 not zero-copy VT compatible (>1080p or odd dimensions); using software pipeline.")
+                              .arg(width).arg(height));
+        return GpuBackend::None;
+    }
+    return backend;
 }
 
 QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSeconds, GpuBackend backend)
@@ -340,7 +483,9 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
         // Explicit backend, never "-hwaccel auto": auto may settle for vdpau
         // or vulkan (both are listed ahead of cuda) and the hardware filter
         // chain below would then fail on software frames.
-        const QString hw = backend == GpuBackend::Nvidia ? QStringLiteral("cuda") : QStringLiteral("vaapi");
+        const QString hw = backend == GpuBackend::Nvidia ? QStringLiteral("cuda")
+                           : backend == GpuBackend::VideoToolbox ? QStringLiteral("videotoolbox")
+                                                                 : QStringLiteral("vaapi");
         args << "-hwaccel" << hw
              << "-hwaccel_output_format" << hw;
     }
@@ -370,6 +515,18 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
              << "-c:v" << "h264_vaapi"
              << "-rc_mode" << "1"
              << "-qp" << "23";
+    } else if (backend == GpuBackend::VideoToolbox) {
+        // Zero-copy chain: VT decode surfaces straight into the VT encoder.
+        // FFmpeg has no scale/vpp filter for VT surfaces, so there is no -vf
+        // at all - the 1080p cap and the even dimensions are enforced upstream
+        // by effectiveBackend(), which routes sources that do not fit to the
+        // software pipeline. Bitrate mode because the VT encoder rejects
+        // qscale on most macOS; 10 Mbps matches the software / NVENC target.
+        args << "-c:v" << "h264_videotoolbox"
+             << "-b:v" << "10M"
+             // Same keyframe interval as every other path: fragmented MP4
+             // fragments are emitted at keyframes.
+             << "-g" << "60";
     } else {
         // Decoder safety cap: sources can carry oversized frames (side-by-side
         // VR rips run 6912x1944 = 13.4 MPa, ~52.7k macroblocks - past the
@@ -422,11 +579,15 @@ QString Transcoder::librarySearchPaths()
     // 4) Whatever the parent already had, so a system-installed ffmpeg (which
     //    resolves its own libs) is unaffected.
     const QStringList inherited =
-        QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH")).split(':', Qt::SkipEmptyParts);
+        QString::fromLocal8Bit(qgetenv("LD_LIBRARY_PATH")).split(QDir::listSeparator(), Qt::SkipEmptyParts);
     for (const QString& dir : inherited)
         addDir(dir);
 
-    return dirs.join(QLatin1Char(':'));
+    // Platform separator: ':' for LD_LIBRARY_PATH on Unix, ';' on Windows -
+    // where a ':' join would cut every drive letter in half. The Windows
+    // child loader env reads this list back with the same separator (see
+    // applyChildLoaderEnv()).
+    return dirs.join(QDir::listSeparator());
 }
 
 QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
@@ -448,9 +609,9 @@ QProcess* Transcoder::startTranscode(const QString& input, QObject* parent,
 
     // The CLI is built against the codec pack's FFmpeg, which is not on the
     // system loader path, and it carries no usable RPATH - see
-    // librarySearchPaths(). Without this the child cannot even start.
+    // applyChildLoaderEnv(). Without this the child cannot even start.
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("LD_LIBRARY_PATH"), librarySearchPaths());
+    applyChildLoaderEnv(env);
     proc->setProcessEnvironment(env);
 
     QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, [proc, onChunk, isCanceled]() {
