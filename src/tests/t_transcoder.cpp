@@ -4,6 +4,8 @@
 #include <QFileInfo>
 #include <QTest>
 
+#include <limits>
+
 #include "lib/tool/transcoder.h"
 
 namespace {
@@ -85,6 +87,42 @@ void T_Transcoder::buildTranscodeArgsHasNoStrayArguments()
     for (const QString& arg : args) {
         QVERIFY2(!arg.isEmpty(), qPrintable("empty argument in " + args.join(' ')));
     }
+}
+
+void T_Transcoder::buildTranscodeArgsWithStartSecondsSeeksTheInput()
+{
+    // Seeking restarts the transcode at the requested position: -ss must be
+    // present, carry the position, and - critically - come BEFORE -i. An -ss
+    // placed after the input is an output option and would decode (and encode)
+    // the whole file from the start instead of seeking the demuxer.
+    const QString input = "/media/library/video.mkv";
+    const QStringList args = Transcoder::buildTranscodeArgs(input, 125.5);
+
+    QCOMPARE(valueAfter(args, "-ss"), QString("125.500"));
+    QVERIFY(indexOf(args, "-ss") < indexOf(args, "-i"));
+    // Everything else is unchanged: same input, same browser-safe output.
+    QCOMPARE(valueAfter(args, "-i"), input);
+    QCOMPARE(valueAfter(args, "-c:v"), QString("libx264"));
+    QCOMPARE(valueAfter(args, "-c:a"), QString("aac"));
+    QCOMPARE(valueAfter(args, "-movflags"), QString("frag_keyframe+empty_moov+default_base_moof"));
+    QVERIFY(args.contains("pipe:1"));
+}
+
+void T_Transcoder::buildTranscodeArgsWithoutStartSecondsHasNoSeekFlags()
+{
+    // The default (no seek) must stay exactly the plain full-file transcode:
+    // no -ss at all, so existing behaviour cannot regress.
+    const QStringList defaulted = Transcoder::buildTranscodeArgs("/media/a.mkv");
+    const QStringList explicitZero = Transcoder::buildTranscodeArgs("/media/a.mkv", 0.0);
+    QVERIFY(!defaulted.contains("-ss"));
+    QVERIFY(!explicitZero.contains("-ss"));
+    QCOMPARE(defaulted, Transcoder::buildTranscodeArgs("/media/a.mkv"));
+
+    // Nonsense positions are ignored rather than emitted as garbage arguments
+    // (the HTTP handler filters them too, but the builder must not leak them).
+    QVERIFY(!Transcoder::buildTranscodeArgs("/media/a.mkv", -5.0).contains("-ss"));
+    QVERIFY(!Transcoder::buildTranscodeArgs("/media/a.mkv",
+                                            std::numeric_limits<double>::quiet_NaN()).contains("-ss"));
 }
 
 void T_Transcoder::ffmpegLookupIsSelfConsistent()

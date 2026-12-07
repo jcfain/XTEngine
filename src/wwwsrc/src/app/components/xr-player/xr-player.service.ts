@@ -571,14 +571,25 @@ export class XrPlayerService implements OnDestroy {
         video.addEventListener('pause', () => this.videoService.onPause());
 
         video.addEventListener('timeupdate', () => {
-            if (!video.duration) return;
+            // effectiveDuration, not video.duration: a server transcode reports
+            // 0 / Infinity there (its mvhd carries no duration), which would
+            // divide by zero and kill both the progress bar and the position
+            // reporting. The service probes the real duration when it falls back
+            // to the transcoder, so this starts working the moment that lands.
+            const duration = this.videoService.effectiveDuration;
+            if (!duration) return;
             this.videoService.onPositionChange(video.currentTime);
             const now = performance.now();
             if (now - this.lastTimeLabelUpdate > 500 && this.mainPanel) {
                 this.lastTimeLabelUpdate = now;
-                this.mainPanel.setProgress(video.currentTime / video.duration);
+                // + positionOffsetSecs: a seeked server transcode restarts its
+                // stream at the target position but its timestamps start at 0
+                // again - the offset keeps the progress bar and clock at the
+                // true position.
+                const position = video.currentTime + this.videoService.positionOffsetSecs;
+                this.mainPanel.setProgress(position / duration);
                 this.mainPanel.setTimeText(
-                    this.formatTime(video.currentTime), this.formatTime(video.duration));
+                    this.formatTime(position), this.formatTime(duration));
             }
         });
         video.addEventListener('ended', () => {
@@ -1595,8 +1606,11 @@ export class XrPlayerService implements OnDestroy {
 
     private onSeekFraction(fraction: number): void {
         const video = this.videoEl;
-        if (video && video.duration > 0) {
-            this.videoService.onSeek(fraction * video.duration);
+        // effectiveDuration: a server transcode reports 0 / Infinity on
+        // video.duration, which would make every seek a silent no-op.
+        const duration = this.videoService.effectiveDuration;
+        if (video && duration > 0) {
+            this.videoService.onSeek(fraction * duration);
         }
     }
 

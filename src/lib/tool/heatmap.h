@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QPixmap>
 #include <QPainter>
+#include <QMutex>
 #include "lib/handler/funscripthandler.h"
 
 #include "XTEngine_global.h"
@@ -65,9 +66,17 @@ private:
     void sortHash(QHash<qint64, int> actions, QMap<qint64, int>* sortedMap);
 
     // Pending heat map generation, waiting on the media duration (see
-    // requestSvg / durationReported).
+    // requestSvg / durationReported). Guarded by m_pendingMutex: requestSvg
+    // runs on the funscript-sync thread and durationReported on the connection
+    // thread, so the two can race without it.
+    QMutex m_pendingMutex;
     QString m_pendingMediaPath;
     QHash<qint64, int> m_pendingActions;
+    // Last duration reported per media file name. A heat map can be requested
+    // either before or after its duration becomes known; caching it lets
+    // requestSvg draw immediately instead of holding a pending that nothing
+    // will ever flush (the web player reports duration only once).
+    QHash<QString, qint64> m_reportedDurations;
 
     float calculateVelocity(qint64 timeStart, int posStart, qint64 timeEnd, int posEnd);
 };

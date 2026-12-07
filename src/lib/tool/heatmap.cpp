@@ -64,25 +64,6 @@ void HeatMap::drawSvgAsync(QHash<qint64, int> actions, qint64 duration) {
     }, actions, duration);
 }
 
-void HeatMap::requestSvg(QString mediaPath, QHash<qint64, int> actions, qint64 duration) {
-    LogHandler::Debug(QString("Heatmap: requestSvg path: %1, actions: %2, duration: %3")
-        .arg(mediaPath).arg(actions.size()).arg(duration));
-    if(actions.isEmpty()) {
-        LogHandler::Debug("Heatmap: requestSvg with no actions - nothing to draw");
-        return;
-    }
-    if(duration > 0) {
-        drawSvgAsync(actions, duration);
-        return;
-    }
-    // The media duration has not been reported yet - hold the actions until
-    // durationReported() is called with the real length. The funscript's own
-    // length is NOT used as a fallback since it does not always match the
-    // video duration.
-    m_pendingMediaPath = mediaPath;
-    m_pendingActions = actions;
-}
-
 // The client's posted path and the library item path can differ (percent
 // encoding, prefix), so only compare the file name when deciding if a
 // reported duration belongs to the pending media.
@@ -92,10 +73,55 @@ static QString heatMapBaseName(QString path) {
     return idx >= 0 ? decoded.mid(idx + 1) : decoded;
 }
 
-void HeatMap::durationReported(QString mediaPath, qint64 duration) {
-    if(m_pendingActions.isEmpty() || duration <= 0)
+void HeatMap::requestSvg(QString mediaPath, QHash<qint64, int> actions, qint64 duration) {
+    LogHandler::Debug(QString("Heatmap: requestSvg path: %1, actions: %2, duration: %3")
+        .arg(mediaPath).arg(actions.size()).arg(duration));
+    if(actions.isEmpty()) {
+        LogHandler::Debug("Heatmap: requestSvg with no actions - nothing to draw");
+        QMutexLocker locker(&m_pendingMutex);
+        m_pendingMediaPath.clear();
+        m_pendingActions.clear();
         return;
-    if(!m_pendingMediaPath.isEmpty() && heatMapBaseName(m_pendingMediaPath) != heatMapBaseName(mediaPath)) {
+    }
+    {
+        QMutexLocker locker(&m_pendingMutex);
+        // The duration may already have been reported for this file before the
+        // funscript finished loading - the two events arrive on different
+        // threads and in either order. Use it instead of holding the request
+        // pending forever (nothing re-flushes a pending for web playback).
+        if(duration <= 0) {
+            const auto it = m_reportedDurations.constFind(heatMapBaseName(mediaPath));
+            if(it != m_reportedDurations.constEnd() && *it > 0) {
+                duration = *it;
+                LogHandler::Debug(QString("Heatmap: using previously reported duration %1 for %2").arg(duration).arg(mediaPath));
+            }
+        }
+    }
+    if(duration > 0) {
+        drawSvgAsync(actions, duration);
+        return;
+    }
+    // The media duration has not been reported yet - hold the actions until
+    // durationReported() is called with the real length. The funscript's own
+    // length is NOT used as a fallback since it does not always match the
+    // video duration.
+    QMutexLocker locker(&m_pendingMutex);
+    m_pendingMediaPath = mediaPath;
+    m_pendingActions = actions;
+}
+
+void HeatMap::durationReported(QString mediaPath, qint64 duration) {
+    if(duration <= 0)
+        return;
+    const QString reportedBase = heatMapBaseName(mediaPath);
+    QMutexLocker locker(&m_pendingMutex);
+    // Remember the duration even when nothing is pending: a heat map requested
+    // later (the funscript loads after the duration arrived) can use it. This
+    // is what makes generation order-independent instead of a race.
+    m_reportedDurations[reportedBase] = duration;
+    if(m_pendingActions.isEmpty())
+        return;
+    if(!m_pendingMediaPath.isEmpty() && heatMapBaseName(m_pendingMediaPath) != reportedBase) {
         // The media changed while waiting - the pending actions are stale.
         LogHandler::Debug(QString("Heatmap: durationReported path mismatch - pending: %1, reported: %2 (discarding)")
             .arg(m_pendingMediaPath, mediaPath));
@@ -104,9 +130,11 @@ void HeatMap::durationReported(QString mediaPath, qint64 duration) {
         return;
     }
     LogHandler::Debug(QString("Heatmap: durationReported flushed pending svg (duration: %1)").arg(duration));
-    drawSvgAsync(m_pendingActions, duration);
+    QHash<qint64, int> actions = m_pendingActions;
     m_pendingMediaPath.clear();
     m_pendingActions.clear();
+    locker.unlock();
+    drawSvgAsync(actions, duration);
 }
 
 // Generates a scalable, colored SVG of the funscript heat map. The line

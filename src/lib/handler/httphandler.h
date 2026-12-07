@@ -69,6 +69,10 @@ public:
     // the source codec. Streams the ffmpeg output as a chunked response, so the
     // responder is moved into a shared_ptr and used after this returns.
     void handleTranscodeStream(const QHttpServerRequest &req, QHttpServerResponder &&responder);
+    // Duration of a media item as JSON ({"duration": <seconds>}). The web player
+    // needs this because a transcode stream cannot carry its own duration - see
+    // Transcoder::probeDuration.
+    void handleTranscodeDuration(const QHttpServerRequest &req, QHttpServerResponder &responder);
     void handleMediaList(const QHttpServerRequest &req, QHttpServerResponder &responder);
     QHttpServerResponse handleThumbFile(const QHttpServerRequest &req);
     void handleFunscriptFile(const QHttpServerRequest &req, QHttpServerResponder &responder);

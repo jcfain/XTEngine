@@ -11,6 +11,7 @@
 #include "xmediastatehandler.h"
 #include <csignal>
 #include <QTimer>
+#include <QtConcurrent/QtConcurrent>
 #include <functional>
 #ifndef Q_OS_WIN
 #include <execinfo.h>
@@ -411,6 +412,12 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
     _server->route("/settings", QHttpServerRequest::Method::Get, this, &HttpHandler::handleSettings);
     _server->route("/exported", QHttpServerRequest::Method::Get, this, &HttpHandler::handleExportedList);
     _server->route("^/media/(.*\\.(("+extensions+")$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleVideoStream);
+    // Duration of a media item, for the transcode fallback's timeline and heat
+    // map. The transcode stream carries no duration of its own (a fragmented
+    // MP4 piped to the browser cannot seek back to patch its mvhd - see
+    // Transcoder::probeDuration), so the player asks here instead. The path is
+    // validated against the media library by the handler, as for /transcode.
+    _server->route("^/transcodeduration/.*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleTranscodeDuration);
     // Live transcode fallback (see handleTranscodeStream). Same extension
     // set as /media so only real media paths reach the ffmpeg spawn.
     _server->route("^/transcode/(.*\\.(("+extensions+")$))?[.]*$", QHttpServerRequest::Method::Get, this, &HttpHandler::handleTranscodeStream);
@@ -1874,6 +1881,29 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
         return;
     }
 
+    // Seeking: the transcode pipe is forward-only (chunked, no HTTP Range,
+    // always streamed from the start of the file), so the player cannot seek
+    // by setting video.currentTime - Chromium turns that into a runaway
+    // playhead. Instead it restarts the stream at the requested position
+    // (?start=<seconds>, see VideoService.restartTranscodeAt); -ss before -i
+    // seeks the demuxer (see Transcoder::buildTranscodeArgs). A missing,
+    // malformed, non-positive or non-finite value simply transcodes from the
+    // start, as before.
+    double startSeconds = 0.0;
+    if(request.query().hasQueryItem("start")) {
+        bool ok = false;
+        const double parsed = request.query().queryItemValue("start").toDouble(&ok);
+        if(ok && qIsFinite(parsed) && parsed > 0.0) {
+            startSeconds = parsed;
+        }
+    }
+    if(startSeconds > 0.0) {
+        // Seek restarts are the interesting case: log them so a player that
+        // restarts at the wrong position can be told apart (in the server log)
+        // from one that never sent the parameter at all.
+        LogHandler::Debug("Transcode: seeking to " + QString::number(startSeconds) + "s: " + filename);
+    }
+
     // The encoded data is streamed from the ffmpeg child process long after this
     // handler returns, so the (move-only) responder has to outlive the call.
     // Hand it to a shared_ptr that the process callbacks capture.
@@ -1899,7 +1929,69 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
         },
         [res]() {
             return res->isResponseCanceled();
-        });
+        },
+        startSeconds);
+}
+
+
+// Duration of a media item, for the web player's timeline and heat map while it
+// is playing a server transcode. The transcode is a fragmented MP4 streamed to
+// a pipe, which cannot carry its own duration (see Transcoder::probeDuration),
+// so the player asks here instead of trusting video.duration.
+void HttpHandler::handleTranscodeDuration(const QHttpServerRequest &request, QHttpServerResponder &responder)
+{
+    if(!isAuthenticated(request)) {
+        responder.write(QHttpServerResponse::StatusCode::Unauthorized);
+        return;
+    }
+
+    QString parameter = getURL(request);
+    QString apiStr("/transcodeduration/");
+    QString mediaName = parameter.replace(parameter.indexOf(apiStr), apiStr.size(), "");
+    if(mediaName.contains("../"))
+    {
+        responder.write(QHttpServerResponse::StatusCode::Forbidden);
+        return;
+    }
+    LibraryListItem27* libraryItem = _mediaLibraryHandler->findItemByPartialMediaPath(mediaName);
+    if(!libraryItem) {
+        LogHandler::Error(QString("Transcode duration: media item not found (%1)").arg(mediaName));
+        responder.write(QHttpServerResponse::StatusCode::NotFound);
+        return;
+    }
+
+    // Transcoder::probeDuration shells out to ffmpeg and BLOCKS until it exits
+    // (typically 50-150ms, but up to the 15s finish timeout on a hung or
+    // unreadable mount). QHttpServer runs handlers on its own thread, so
+    // probing here would stall every other request - including the transcode
+    // stream that is feeding the very video this duration is needed for. Probe
+    // on a pool thread and hand the answer back to this thread to write, the
+    // same way handleTranscodeStream keeps the ffmpeg work off the server
+    // thread. The responder is move-only, so it travels in a shared_ptr.
+    auto res = std::make_shared<QHttpServerResponder>(std::move(responder));
+    const QString path = libraryItem->path;
+    // (void): the QFuture is deliberately dropped - nothing waits on the probe,
+    // the answer arrives through the queued call below.
+    (void)QtConcurrent::run([this, res, path]() {
+        const double seconds = Transcoder::probeDuration(path);
+        // Write from the server's own thread: the responder belongs to it. If
+        // this handler is destroyed first (server shutdown) Qt drops the queued
+        // call and the request is simply never answered.
+        QMetaObject::invokeMethod(this, [res, seconds]() {
+            // The client may have given up while the probe ran (navigated away,
+            // or stopped waiting). Writing to a canceled responder is pointless -
+            // skip it, as handleTranscodeStream does.
+            if (res->isResponseCanceled())
+                return;
+            QJsonObject root;
+            // 0.0 when the duration cannot be determined; the player then leaves
+            // the timeline as-is rather than showing a wrong number.
+            root["duration"] = seconds;
+            QHttpHeaders headers;
+            headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+            res->write(QJsonDocument(root), headers, QHttpServerResponse::StatusCode::Ok);
+        }, Qt::QueuedConnection);
+    });
 }
 
 

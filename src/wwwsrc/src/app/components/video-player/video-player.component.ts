@@ -76,6 +76,10 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   mediaItem: MediaItem | null = null;
   muted: boolean = false;
   m_progress = 0;
+  // True while the user is actively dragging the seek slider (see
+  // onSeekSliderInput / onSeekSliderChange). While dragging, onTimeUpdate must
+  // not overwrite m_progress, or the thumb fights the mouse.
+  private isSeeking = false;
   scriptStatusOpen = false;
   get motionProfilesOpen() {
     return this.m_motionProfilesOpen && this.controlsVisible;
@@ -217,6 +221,14 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       this.videoService.controlsVisible$.subscribe(v => this.m_controlsVisible = v),
       this.videoService.mediaSheetVisible$.subscribe(v => this.mediaSheetVisible = v),
       this.videoService.videoVisible$.subscribe(v => this.videoVisible = v),
+      // A server transcode that fails (e.g. server-side transcoding disabled ->
+      // 501, or ffmpeg missing) would otherwise leave the video silently stuck on
+      // a black frame. Surface the reason as a toast so it is never a mystery.
+      this.videoService.transcodeFailed$.subscribe(message => {
+        if (message) {
+          this.alertService.warning(message);
+        }
+      }),
       this.videoService.playingMediaItem$.subscribe(v => {
         const previous = this.mediaItem;
         this.mediaItem = v;
@@ -310,7 +322,11 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
         const line = this.heatmapLineRef?.nativeElement;
         const video = this.videoNodeRef?.nativeElement;
         if (line && video && this.durationSecs > 0) {
-          line.style.left = (video.currentTime / this.durationSecs) * 100 + '%';
+          // + positionOffsetSecs: a seeked transcode stream's timestamps start
+          // at 0; the offset keeps the line at the true position. While the
+          // restarted stream buffers, currentTime reads 0, so the line simply
+          // holds at the seek target instead of jumping back to the start.
+          line.style.left = ((video.currentTime + this.videoService.positionOffsetSecs) / this.durationSecs) * 100 + '%';
         }
       };
       this.heatmapRafId = requestAnimationFrame(tick);
@@ -451,8 +467,23 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   onLoadedMetadata(): void {
-    const video = this.videoNodeRef.nativeElement;
-    const videoDurationSecs = Math.round(video.duration);
+    this.refreshDuration();
+    // A server transcode is a live fragmented MP4 whose mvhd carries no
+    // duration (the muxer cannot seek back to patch it), so video.duration is
+    // 0 / Infinity and there is nothing to scale the timeline or heat map
+    // against. Ask the server for the real one and apply it when it arrives -
+    // it will not have arrived by the time metadata is loaded.
+    const item = this.mediaItem;
+    if (item && this.videoService.effectiveDuration <= 0) {
+      this.videoService.getProbedDuration(item).then(() => this.refreshDuration());
+    }
+  }
+
+  // Sets the displayed duration and the value the heat map line and the seek
+  // bar scale against. Uses the service's effectiveDuration, which falls back
+  // to the server-probed duration when the element cannot report one.
+  private refreshDuration(): void {
+    const videoDurationSecs = Math.round(this.videoService.effectiveDuration);
     const time = this.formatTime(videoDurationSecs);
     this.duration = `${time.hours}:${time.minutes}:${time.seconds}`;
     this.durationSecs = videoDurationSecs;
@@ -460,11 +491,46 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
 
   onTimeUpdate(): void {
     const video = this.videoNodeRef.nativeElement;
-    const time = this.formatTime(Math.round(video.currentTime));
+    // + positionOffsetSecs: a seeked server transcode restarts its stream at
+    // the target position but its timestamps start at 0 again - the service
+    // remembers the offset, so the clock and the slider show the true position.
+    const position = video.currentTime + this.videoService.positionOffsetSecs;
+    const time = this.formatTime(Math.round(position));
     this.currentTime = `${time.hours}:${time.minutes}:${time.seconds}`;
-    this.m_progress = video.currentTime;
+    // Move the slider with playback, but never while the user is dragging it
+    // (that would fight the mouse), and never with a non-finite position -
+    // a server transcode reports duration Infinity and Chromium can hand back a
+    // garbage currentTime mid-seek, which would otherwise shoot the thumb to the
+    // end of the bar (see onSeekSliderInput).
+    if (!this.isSeeking && isFinite(position)) {
+      this.m_progress = position;
+    }
     // this.m_progress = video.duration > 0 ? (video.currentTime / video.duration) * 100 : 0;
     this.videoService.onPositionChange(video.currentTime);
+  }
+
+  // Seek slider drag: move the thumb with the mouse for visual feedback, but do
+  // NOT seek yet. Seeking on every input event of a drag hammers
+  // video.currentTime; a server transcode is a non-seekable live pipe (no HTTP
+  // Range, always streamed from byte 0 - see HttpHandler::handleTranscodeStream)
+  // and Chromium turns those repeated sets into a runaway playhead that shoots
+  // across the whole timeline. The real seek happens once, on (change).
+  onSeekSliderInput(event: Event): void {
+    this.isSeeking = true;
+    const value = parseFloat((event.target as HTMLInputElement).value);
+    if (isFinite(value)) {
+      this.m_progress = value;
+    }
+  }
+
+  // Seek slider released: seek once to the final position and resume following
+  // playback (onTimeUpdate).
+  onSeekSliderChange(event: Event): void {
+    this.isSeeking = false;
+    const value = parseFloat((event.target as HTMLInputElement).value);
+    if (isFinite(value)) {
+      this.onSeek(String(value));
+    }
   }
 
   // Clicking the heat map seeks the video to the clicked position and the blue
@@ -717,7 +783,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   // right half = forward.
   seekByTapSide(clientX: number, clientY: number): void {
     const video = this.videoService.video;
-    if (!video || !video.duration) {
+    if (!video) {
+      return;
+    }
+    // effectiveDuration: a transcode reports 0 / Infinity on video.duration.
+    const duration = this.videoService.effectiveDuration;
+    if (!duration) {
       return;
     }
     const rect = video.getBoundingClientRect();
@@ -725,7 +796,11 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
       return;
     }
     const direction = clientX < rect.left + rect.width / 2 ? -1 : 1;
-    const newTime = Math.max(0, Math.min(video.duration, video.currentTime + direction * this.videoIncrementSecs));
+    // True position = raw currentTime + the offset of a seeked transcode
+    // stream (whose timestamps restart at 0), so the increment is applied to
+    // where the user actually is, not to the stream-relative time.
+    const position = video.currentTime + this.videoService.positionOffsetSecs;
+    const newTime = Math.max(0, Math.min(duration, position + direction * this.videoIncrementSecs));
     this.videoService.onSeek(newTime);
   }
 

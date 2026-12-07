@@ -18,6 +18,8 @@ private slots:
     void buildTranscodeArgsProducesBrowserSafeH264AacFmp4();
     void buildTranscodeArgsHandlesPathsWithSpaces();
     void buildTranscodeArgsHasNoStrayArguments();
+    void buildTranscodeArgsWithStartSecondsSeeksTheInput();
+    void buildTranscodeArgsWithoutStartSecondsHasNoSeekFlags();
     void ffmpegLookupIsSelfConsistent();
     void librarySearchPathsIsWellFormed();
 };

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, debounceTime, distinctUntilChanged, Observable, Subject, throttleTime } from 'rxjs';
+import { BehaviorSubject, debounceTime, distinctUntilChanged, firstValueFrom, Observable, Subject, throttleTime } from 'rxjs';
 import { WebsocketService } from './websocket.service';
 import { AppStateService } from './app-state.service';
 import { MediaType } from '../models/enums';
@@ -7,6 +7,7 @@ import { MediaItem, XTPWebMediaState } from '../models/interfaces';
 import { LocalSettingsService } from './local-settings.service';
 import { HttpClient } from '@angular/common/http';
 import { MessageHandlerService } from './message-handler.service';
+import { SettingsService } from './settings.service';
 import { getMediaThumbPath } from '../utils/utils';
 
 @Injectable({
@@ -59,20 +60,53 @@ export class VideoService {
   // no user gesture) is not blocked by the pop-up blocker.
   private externalPlayerWindow: Window | null = null;
   private isMuted = false;
-  // Server-side transcode fallback state. When the browser cannot decode a
-  // file's codec (e.g. HEVC video or DTS audio) the <video> element fires an
-  // error instead of playing; the same item is then retried once through the
-  // server's H.264/AAC transcoder (/transcode/<path>, see
-  // HttpHandler::handleTranscodeStream). transcodeFallbackAttempted makes sure
-  // the fallback is only tried once per item so a failing transcode cannot
-  // loop, and transcodeFallbackHandler lets the listener be removed again.
+  // Server-side transcode fallback state. When the browser cannot play a file
+  // as video - either because it cannot decode it at all (the element fires
+  // `error`) or because it decodes only the audio track and reports success -
+  // the same item is retried once through the server's H.264/AAC transcoder
+  // (/transcode/<path>, see HttpHandler::handleTranscodeStream).
+  // transcodeFallbackAttempted makes sure the fallback is only tried once per
+  // item so a failing transcode cannot loop; the two handler fields let the
+  // listeners be removed again.
   private transcodeFallbackAttempted = false;
   private transcodeFallbackHandler: (() => void) | null = null;
+  private transcodeMetadataHandler: (() => void) | null = null;
+  // One-shot listener on the transcode <source>/video for the case where the
+  // server transcode itself fails (501 disabled / no ffmpeg, 404, network). The
+  // regular fallback listeners are already detached by then, so without this the
+  // failure would be silent. See reportTranscodeFailure.
+  private transcodeFailureHandler: (() => void) | null = null;
+  // Set when the server transcode fallback itself fails (e.g. server-side
+  // transcoding is disabled, or ffmpeg is missing), so a player can surface a
+  // visible notification instead of the video silently never starting. Cleared
+  // whenever a new item starts playing (see playVideo).
+  private transcodeFailedSubject = new BehaviorSubject<string | null>(null);
+  transcodeFailed$: Observable<string | null> = this.transcodeFailedSubject.asObservable();
+  // True while the element is playing a server transcode (/transcode/<path>).
+  // A transcode is a forward-only pipe (chunked, no HTTP Range), so the browser
+  // cannot seek it by setting video.currentTime - Chromium turns that into a
+  // runaway playhead. onSeek restarts the stream at the requested position
+  // instead (see restartTranscodeAt). Reset for every new item (playVideo) and
+  // when the video is cleared.
+  private playingViaTranscoder = false;
+  // Position (seconds) the current transcode stream was restarted at. The
+  // stream's own timestamps always start at 0 (ffmpeg -ss restarts them - see
+  // Transcoder::buildTranscodeArgs), so every position the player shows or
+  // reports is video.currentTime + this offset. 0 for direct playback and for
+  // the first, unseeked transcode load.
+  private transcodeStartOffsetSecs = 0;
+  // Duration (seconds) of the item currently playing, as probed by the server,
+  // and the relativePath it belongs to. Only consulted when the element itself
+  // cannot report a duration - see effectiveDuration.
+  private probedDurationSecs = 0;
+  private probedDurationKey = '';
+  private probedDurationRequest: Promise<number> | null = null;
 
   constructor(
     private http: HttpClient,
     private localSettingsService: LocalSettingsService,
-    private websocketService: WebsocketService
+    private websocketService: WebsocketService,
+    private settingsService: SettingsService
   ) {
     this.controlsHideDebounceSubject.pipe(
       debounceTime(3000))
@@ -223,6 +257,12 @@ export class VideoService {
     // video, DTS audio, ...) the element fires `error`; attachTranscodeFallback
     // then retries the same item through the server-side H.264/AAC transcoder.
     this.transcodeFallbackAttempted = false;
+    this.playingViaTranscoder = false;
+    this.transcodeStartOffsetSecs = 0;
+    this.transcodeFailedSubject.next(null);
+    this.probedDurationSecs = 0;
+    this.probedDurationKey = '';
+    this.probedDurationRequest = null;
     this.setVideoSource('/media' + item.relativePath);
     this.attachTranscodeFallback(item);
     // this.setVideoTitle(item.name);
@@ -252,6 +292,8 @@ export class VideoService {
   }
 
   clearVideo(): void {
+    this.playingViaTranscoder = false;
+    this.transcodeStartOffsetSecs = 0;
     this.websocketService.sendStopMedia();
     this.pause();
     this.removeVideoSource();
@@ -500,20 +542,122 @@ export class VideoService {
    * URL of the server-side H.264/AAC transcode of `item`. Same relative path as
    * the /media URL, so the server resolves it through the media library exactly
    * like the direct URL (see HttpHandler::handleTranscodeStream).
+   *
+   * `startSecs` > 0 makes the server start the transcode at that position of
+   * the source (-ss before -i). This is how seeking works on the transcode:
+   * the pipe is forward-only, so a seek restarts the stream at the requested
+   * position instead of setting video.currentTime (see restartTranscodeAt).
    */
-  getTranscodeUrl(item: MediaItem): string {
-    return '/transcode' + item.relativePath;
+  getTranscodeUrl(item: MediaItem, startSecs = 0): string {
+    const url = '/transcode' + item.relativePath;
+    return startSecs > 0 ? `${url}?start=${startSecs.toFixed(3)}` : url;
+  }
+
+  /**
+   * Duration of the currently playing media in seconds, as far as it is known.
+   * 0 when it is not known at all.
+   *
+   * video.duration is the normal source, but a server transcode is an
+   * exception: it is a fragmented MP4 streamed live, and its muxer cannot seek
+   * back to patch the mvhd duration once the fragments are flowing (see
+   * Transcoder::probeDuration). The element then reports 0 or Infinity - or,
+   * worse, a finite but meaningless span of the fragments received so far (a
+   * couple of seconds right after the stream starts, growing as more arrive).
+   * Any of those makes the timeline, the heat map line and the position
+   * reporting scale against the wrong number, so for a transcode the
+   * server-probed duration is used instead. Callers must not use
+   * video.duration directly.
+   */
+  get effectiveDuration(): number {
+    // While the element plays the transcoder's pipe its duration is never the
+    // media's duration (see above), so the probed value is the only
+    // authoritative one - even when video.duration happens to be finite.
+    if (this.playingViaTranscoder) {
+      return this.probedDurationSecs;
+    }
+    const d = this.videoNode ? this.videoNode.duration : 0;
+    if (isFinite(d) && d > 0) {
+      return d;
+    }
+    return this.probedDurationSecs;
+  }
+
+  /**
+   * Seconds to add to video.currentTime to get the true playback position.
+   *
+   * 0 for direct playback. For a server transcode that has been seeked, the
+   * position the stream was restarted at: the restarted stream's timestamps
+   * start at 0 again, so the raw currentTime understates the position by this
+   * offset. Players must add it to whatever they read from video.currentTime
+   * (clock, slider, heat map line, position reports).
+   */
+  get positionOffsetSecs(): number {
+    return this.transcodeStartOffsetSecs;
+  }
+
+  /**
+   * Asks the server for the duration of `item` and remembers it.
+   *
+   * Needed because a transcode stream cannot carry its own duration (see
+   * effectiveDuration). Resolves to the duration in seconds, or 0 when the
+   * server cannot determine it - callers treat 0 as "leave the timeline alone"
+   * rather than showing a wrong number.
+   */
+  getProbedDuration(item: MediaItem): Promise<number> {
+    if (this.probedDurationKey === item.relativePath) {
+      // Already probed this exact item: reuse the answer, or join the request
+      // that is already in flight. Callers can arrive within milliseconds of
+      // each other (the transcode fallback and the component's metadata
+      // handler both ask), and a probe spawns a server-side process.
+      if (this.probedDurationSecs > 0) {
+        return Promise.resolve(this.probedDurationSecs);
+      }
+      if (this.probedDurationRequest) {
+        return this.probedDurationRequest;
+      }
+    }
+    this.probedDurationKey = item.relativePath;
+    this.probedDurationRequest = firstValueFrom(
+      this.http.get<{ duration: number }>('/transcodeduration' + item.relativePath)
+    ).then(response => {
+      const secs = response?.duration ?? 0;
+      if (secs > 0) {
+        this.probedDurationSecs = secs;
+      }
+      return secs;
+    }).catch(err => {
+      console.warn('[VideoService] could not determine the duration of "' + item.name + '":', err);
+      // Forget the key so a later attempt can retry a probe that failed for a
+      // transient reason. A probe that SUCCEEDED and still reported 0 keeps
+      // its key: the server cannot determine this file's duration and asking
+      // again will not change the answer.
+      if (this.probedDurationKey === item.relativePath) {
+        this.probedDurationKey = '';
+        this.probedDurationRequest = null;
+      }
+      return 0;
+    });
+    return this.probedDurationRequest;
   }
 
   /**
    * Retries `item` through the server transcoder when the browser cannot play
-   * its codec. The <video> element fires `error` when the source cannot be
-   * decoded; the fallback swaps in the /transcode URL once and reloads.
+   * it as video. Two distinct failures are covered:
    *
-   * The listener goes on BOTH the <video> element and its <source> child: with
-   * <source> children the spec fires `error` at the source element (it does not
-   * bubble), while a bare src failure reports on the video element. Listening
-   * to both covers every browser.
+   *  1. `error` - the source cannot be decoded at all. With <source> children
+   *     the spec fires this at the source element (it does not bubble), while a
+   *     bare src failure reports on the video element, so the listener goes on
+   *     both.
+   *  2. `loadedmetadata` with no video track - Chromium will happily play the
+   *     audio of a file whose video codec it cannot decode (HEVC in Matroska,
+   *     for example) and report success, so no `error` ever fires and the item
+   *     appears to "play as an audio file". A decodable video track always
+   *     reports a non-zero videoWidth once metadata is loaded; a zero width
+   *     means the element has no video to show and the item should go through
+   *     the transcoder instead.
+   *
+   * Audio-only library items are excluded from check 2: they legitimately have
+   * no video track and must not be pointlessly transcoded.
    */
   private attachTranscodeFallback(item: MediaItem): void {
     const video = this.videoNode;
@@ -521,33 +665,121 @@ export class VideoService {
       return;
     }
     this.detachTranscodeFallback();
-    const onError = () => {
-      this.detachTranscodeFallback();
-      if (this.transcodeFallbackAttempted) {
+    const mayHaveVideoTrack = item.type === MediaType.Video || item.type === MediaType.VR;
+    const onError = () => this.retryViaTranscoder(item, 'the browser could not decode it');
+    const onLoadedMetadata = () => {
+      if (!mayHaveVideoTrack || this.transcodeFallbackAttempted) {
         return;
       }
-      this.transcodeFallbackAttempted = true;
-      console.warn('[VideoService] cannot play "' + item.name + '" in this browser; retrying via the server transcoder.');
-      this.setVideoSource(this.getTranscodeUrl(item));
-      this.loadVideo();
+      if (video.videoWidth === 0) {
+        this.retryViaTranscoder(item, 'no decodable video track (audio only)');
+      }
     };
     this.transcodeFallbackHandler = onError;
+    this.transcodeMetadataHandler = onLoadedMetadata;
     video.addEventListener('error', onError);
+    video.addEventListener('loadedmetadata', onLoadedMetadata);
     const source = video.querySelector('source');
     if (source) {
       source.addEventListener('error', onError);
     }
   }
 
+  /**
+   * Swaps the current source for the server transcode of `item` and reloads.
+   * Runs at most once per item (see transcodeFallbackAttempted) so a transcode
+   * that also fails cannot loop back into itself.
+   */
+  private retryViaTranscoder(item: MediaItem, reason: string): void {
+    this.detachTranscodeFallback();
+    if (this.transcodeFallbackAttempted) {
+      return;
+    }
+    this.transcodeFallbackAttempted = true;
+    // From here on the element plays a forward-only pipe: seeks must restart
+    // the stream instead of setting video.currentTime (see onSeek). The first
+    // load always starts at the beginning, so the offset is 0.
+    this.playingViaTranscoder = true;
+    this.transcodeStartOffsetSecs = 0;
+    console.warn('[VideoService] cannot play "' + item.name + '" in this browser (' + reason + '); retrying via the server transcoder.');
+    this.setVideoSource(this.getTranscodeUrl(item));
+    // If the transcode itself fails (server-side transcoding disabled -> 501,
+    // ffmpeg missing -> 501, item gone -> 404) the element fires `error` again,
+    // but the fallback listeners above are already detached so nothing would
+    // surface it and the video would just never start. Watch for that and raise
+    // a visible notification instead of failing silently.
+    this.attachTranscodeFailureListener();
+    this.loadVideo();
+    // The transcode stream cannot carry its own duration (see effectiveDuration),
+    // so the element will never report one. Ask the server now rather than
+    // waiting for a consumer to notice: this runs for every player (the page
+    // player and the XR player both reach here), and the answer lands in
+    // effectiveDuration for whoever asks next.
+    this.getProbedDuration(item);
+  }
+
+  /**
+   * Watches the transcode <source>/video for a load failure and, when it
+   * happens, raises a visible notification (transcodeFailed$) instead of letting
+   * the video silently never start. The regular fallback listeners are detached
+   * before the transcode source is swapped in, so without this a 501 (server
+   * transcoding disabled / ffmpeg missing) or 404 (item gone) would go
+   * unreported and the player would just sit on a black frame.
+   */
+  private attachTranscodeFailureListener(): void {
+    const video = this.videoNode;
+    if (!video) {
+      return;
+    }
+    const onTranscodeError = () => this.reportTranscodeFailure();
+    this.transcodeFailureHandler = onTranscodeError;
+    video.addEventListener('error', onTranscodeError);
+    const source = video.querySelector('source');
+    if (source) {
+      source.addEventListener('error', onTranscodeError);
+    }
+  }
+
+  /**
+   * Publishes a human-readable reason the server transcode could not play the
+   * item. When server-side transcoding is switched off in settings (the common
+   * case behind a 501, and the one that confused everyone) the message says so
+   * explicitly and names the setting; otherwise it stays generic (ffmpeg
+   * missing, item gone, network). Guarded so the source+video double `error`
+   * event only raises one notification.
+   */
+  private reportTranscodeFailure(): void {
+    if (this.transcodeFailedSubject.value !== null) {
+      return;
+    }
+    const setting = this.settingsService.getSetting('webTranscoding');
+    const disabled = setting !== undefined && setting.value === false;
+    const message = disabled
+      ? 'This video cannot be played in your browser, and server-side transcoding is turned off. Enable "Server-side transcoding" in Settings to play it.'
+      : 'This video cannot be played in your browser, and the server transcode failed. Check that server-side transcoding is enabled and the ffmpeg codec pack is installed.';
+    console.warn('[VideoService] server transcode failed:', message);
+    this.transcodeFailedSubject.next(message);
+  }
+
   private detachTranscodeFallback(): void {
-    if (this.transcodeFallbackHandler) {
-      if (this.videoNode) {
+    if (this.videoNode) {
+      if (this.transcodeFallbackHandler) {
         this.videoNode.removeEventListener('error', this.transcodeFallbackHandler);
         this.videoNode.querySelectorAll('source').forEach(s =>
           s.removeEventListener('error', this.transcodeFallbackHandler!));
       }
+      if (this.transcodeMetadataHandler) {
+        this.videoNode.removeEventListener('loadedmetadata', this.transcodeMetadataHandler);
+      }
+      if (this.transcodeFailureHandler) {
+        this.videoNode.removeEventListener('error', this.transcodeFailureHandler);
+        this.videoNode.querySelectorAll('source').forEach(s =>
+          s.removeEventListener('error', this.transcodeFailureHandler!));
+      }
     }
     this.transcodeFallbackHandler = null;
+    this.transcodeMetadataHandler = null;
+    this.transcodeFailureHandler = null;
   }
 
   removeVideoSource(): void {
@@ -628,17 +860,69 @@ export class VideoService {
   //   }
   // }
 
+  /**
+   * Reports the playback position. `timeInSeconds` is the element's raw
+   * video.currentTime; the offset of a seeked transcode stream (whose
+   * timestamps always restart at 0) is added here so every consumer - the
+   * throttled media-state sync and currentPosition - sees the true position.
+   */
   onPositionChange(timeInSeconds: number) {
-    if (this.isMediaItemPlaying() && this.video && this.video.duration > 0) {
-      this.playingMediaItemPositionSubject.next(timeInSeconds);
+    if (this.isMediaItemPlaying() && this.video && this.effectiveDuration > 0) {
+      this.playingMediaItemPositionSubject.next(timeInSeconds + this.transcodeStartOffsetSecs);
     }
   }
 
+  /**
+   * Seeks to `timeInSeconds` (an absolute position in the media).
+   *
+   * Direct playback: set video.currentTime - the /media route supports HTTP
+   * Range, so the browser seeks natively.
+   *
+   * Server transcode: the pipe is forward-only (chunked, no Range, timestamps
+   * always start at 0), so setting video.currentTime makes Chromium run away
+   * with the playhead instead of seeking. Restart the stream at the requested
+   * position instead (see restartTranscodeAt).
+   */
   onSeek(timeInSeconds: number) {
-    if (this.isMediaItemPlaying() && this.video && this.video.duration > 0) {
+    if (this.isMediaItemPlaying() && this.video && this.effectiveDuration > 0) {
+      if (this.playingViaTranscoder) {
+        this.restartTranscodeAt(timeInSeconds);
+        return;
+      }
       this.video.currentTime = timeInSeconds;
       // this.video.currentTime = (timeInSeconds / 100) * this.video.duration;
       this.onPositionChange(this.video.currentTime);
+    }
+  }
+
+  /**
+   * Restarts the server transcode at `timeInSeconds` - the only way to seek a
+   * forward-only pipe. The server seeks the demuxer (-ss before -i, see
+   * Transcoder::buildTranscodeArgs); the new stream's timestamps start at 0
+   * again, so the target is remembered as the offset every position is read
+   * with (positionOffsetSecs). Playback resumes when it was running; a seek
+   * while paused just loads the stream at the new position.
+   */
+  private restartTranscodeAt(timeInSeconds: number): void {
+    const item = this.playingMediaItem;
+    const video = this.video;
+    if (!item || !video) {
+      return;
+    }
+    const target = Math.max(0, Math.min(timeInSeconds, this.effectiveDuration));
+    const wasPlaying = !video.paused;
+    this.transcodeStartOffsetSecs = target;
+    this.setVideoSource(this.getTranscodeUrl(item, target));
+    this.loadVideo();
+    if (wasPlaying) {
+      // Seeks come from user gestures (slider, heat map, double tap), so the
+      // autoplay policy allows this. The catch only silences the rare
+      // rejection - the stream is loaded at the right position either way and
+      // the user can press play.
+      const playPromise = video.play();
+      if (playPromise) {
+        playPromise.catch(() => { /* see above */ });
+      }
     }
   }
 
@@ -657,8 +941,12 @@ export class VideoService {
 			this.postMediaState({
 				"path": playingmediaItem.path,
 				"playing": !this.isPaused,
-				"currentTime": this.videoNode.currentTime,
-				"duration": this.videoNode.duration,
+				// + offset: a seeked transcode stream's timestamps restart at 0,
+				// so the raw currentTime understates the true position.
+				"currentTime": this.videoNode.currentTime + this.transcodeStartOffsetSecs,
+				// effectiveDuration, not videoNode.duration: a transcode reports
+				// 0 / Infinity there, and Infinity is not representable in JSON.
+				"duration": this.effectiveDuration,
 				"playbackSpeed": this.videoNode.playbackRate
 			}).subscribe();
 		} else {

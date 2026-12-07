@@ -149,7 +149,7 @@
       <div class="heatmap" [innerHTML]="heatmapSvgSafe" (click)="onHeatmapClick($event)" (mousemove)="updateSeekTooltip($event)"></div>
       <div #heatmapLine class="heatmap-progress-line"></div>
     }
-    <input #progressInput class="seek" [class.seek-hidden]="showHeatmap" id="seek" min="0" [max]="durationSecs" type="range" step="0.01" [(ngModel)]="progress" (mousemove)="updateSeekTooltip($event)">
+    <input #progressInput class="seek" [class.seek-hidden]="showHeatmap" id="seek" min="0" [max]="durationSecs" type="range" step="0.01" [value]="progress" (input)="onSeekSliderInput($event)" (change)="onSeekSliderChange($event)" (mousemove)="updateSeekTooltip($event)">
     <div #progressTooltip class="seek-tooltip" id="seek-tooltip">{{ progressTooltipText }}</div>
   </div>
 
