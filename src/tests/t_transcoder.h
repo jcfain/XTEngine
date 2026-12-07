@@ -23,6 +23,7 @@ private slots:
     void buildTranscodeArgsCapsResolutionForBrowserDecoders();
     void buildTranscodeArgsWithGpuUsesNvdecAndNvenc();
     void buildTranscodeArgsWithVaapiBackendUsesVaapiDecodeAndEncode();
+    void buildTranscodeArgsWithVideoToolboxBackendUsesZeroCopyChain();
     void ffmpegLookupIsSelfConsistent();
     void librarySearchPathsIsWellFormed();
 };

@@ -1976,7 +1976,8 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
             .arg(filename)
             .arg(backend == Transcoder::GpuBackend::Nvidia ? QStringLiteral("NVDEC+NVENC")
                  : backend == Transcoder::GpuBackend::Vaapi ? QStringLiteral("VAAPI")
-                 : QStringLiteral("software"))
+                 : backend == Transcoder::GpuBackend::VideoToolbox ? QStringLiteral("VideoToolbox")
+                                                                   : QStringLiteral("software"))
             .arg(startSeconds));
         ctx->elapsed.start();
         Transcoder::startTranscode(filename, this,
@@ -2048,11 +2049,15 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
     // the stream from the queued call below; the response has not sent its
     // headers yet, so deferring the first byte is invisible to the client.
     // Later requests read the cached answer and start immediately.
-    if (Transcoder::gpuProbeDone()) {
-        ctx->start(Transcoder::gpuBackend());
+    // The fast path also needs the source resolution cached: effectiveBackend
+    // probes it for the VideoToolbox zero-copy routing, and on a cache miss
+    // that shells out to ffmpeg - which must stay off the server thread, same
+    // as the GPU probe. probeInfoCached() is a stat-only check.
+    if (Transcoder::gpuProbeDone() && Transcoder::probeInfoCached(filename)) {
+        ctx->start(Transcoder::effectiveBackend(filename, Transcoder::gpuBackend()));
     } else {
-        (void)QtConcurrent::run([this, ctx]() {
-            const Transcoder::GpuBackend backend = Transcoder::gpuBackend();
+        (void)QtConcurrent::run([this, ctx, filename]() {
+            const Transcoder::GpuBackend backend = Transcoder::effectiveBackend(filename, Transcoder::gpuBackend());
             QMetaObject::invokeMethod(this, [ctx, backend]() {
                 ctx->start(backend);
             }, Qt::QueuedConnection);

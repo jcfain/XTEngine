@@ -191,6 +191,28 @@ void T_Transcoder::buildTranscodeArgsWithVaapiBackendUsesVaapiDecodeAndEncode()
     QVERIFY(valueAfter(args, "-vf").contains(QLatin1String("1080")));
 }
 
+void T_Transcoder::buildTranscodeArgsWithVideoToolboxBackendUsesZeroCopyChain()
+{
+    // The macOS path: zero-copy VT decode -> VT encode. FFmpeg has no scale
+    // filter for VT surfaces, so the chain carries NO -vf at all; the 1080p
+    // cap and even-dimension routing live in effectiveBackend(). Bitrate mode
+    // because the VT encoder rejects qscale on most macOS versions.
+    const QStringList args = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 0.0,
+                                                            Transcoder::GpuBackend::VideoToolbox);
+
+    QCOMPARE(valueAfter(args, "-hwaccel"), QString("videotoolbox"));
+    QCOMPARE(valueAfter(args, "-hwaccel_output_format"), QString("videotoolbox"));
+    QCOMPARE(valueAfter(args, "-c:v"), QString("h264_videotoolbox"));
+    QCOMPARE(valueAfter(args, "-b:v"), QString("10M"));
+    QVERIFY(!args.contains("-vf"));
+    QCOMPARE(valueAfter(args, "-g"), QString("60"));
+    // The hwaccel options are input options: they must precede -i.
+    QVERIFY(indexOf(args, "-hwaccel") < indexOf(args, "-i"));
+    // The browser-safe output contract survives on the hardware path too.
+    QCOMPARE(valueAfter(args, "-c:a"), QString("aac"));
+    QVERIFY(args.contains("pipe:1"));
+}
+
 void T_Transcoder::ffmpegLookupIsSelfConsistent()
 {
     // The lookup is host dependent (the binary may or may not be installed), so
