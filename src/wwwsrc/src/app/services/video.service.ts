@@ -9,6 +9,7 @@ import { HttpClient } from '@angular/common/http';
 import { MessageHandlerService } from './message-handler.service';
 import { SettingsService } from './settings.service';
 import { getMediaThumbPath } from '../utils/utils';
+import { MseTranscodeService } from './mse-transcode.service';
 
 @Injectable({
   providedIn: 'root'
@@ -89,6 +90,12 @@ export class VideoService {
   // instead (see restartTranscodeAt). Reset for every new item (playVideo) and
   // when the video is cleared.
   private playingViaTranscoder = false;
+  // True while the server transcode is being played through Media Source
+  // Extensions (the Safari-only path, see MseTranscodeService). Distinct from
+  // playingViaTranscoder (which is true for BOTH transcode modes) so the seek
+  // path knows to rebuild the MediaSource instead of swapping a <source> node.
+  // Reset for every new item (playVideo) and when the video is cleared.
+  private playingViaMse = false;
   // Position (seconds) the current transcode stream was restarted at. The
   // stream's own timestamps always start at 0 (ffmpeg -ss restarts them - see
   // Transcoder::buildTranscodeArgs), so every position the player shows or
@@ -106,7 +113,8 @@ export class VideoService {
     private http: HttpClient,
     private localSettingsService: LocalSettingsService,
     private websocketService: WebsocketService,
-    private settingsService: SettingsService
+    private settingsService: SettingsService,
+    private mseTranscodeService: MseTranscodeService
   ) {
     this.controlsHideDebounceSubject.pipe(
       debounceTime(3000))
@@ -258,6 +266,11 @@ export class VideoService {
     // then retries the same item through the server-side H.264/AAC transcoder.
     this.transcodeFallbackAttempted = false;
     this.playingViaTranscoder = false;
+    this.playingViaMse = false;
+    // Tear down any Safari MSE session from a previous item before setting the
+    // new direct source (the MSE service drives video.src; a stale session
+    // would otherwise keep the old MediaSource / fetch alive).
+    this.mseTranscodeService.stop();
     this.transcodeStartOffsetSecs = 0;
     this.transcodeFailedSubject.next(null);
     this.probedDurationSecs = 0;
@@ -293,6 +306,8 @@ export class VideoService {
 
   clearVideo(): void {
     this.playingViaTranscoder = false;
+    this.playingViaMse = false;
+    this.mseTranscodeService.stop();
     this.transcodeStartOffsetSecs = 0;
     this.websocketService.sendStopMedia();
     this.pause();
@@ -696,6 +711,18 @@ export class VideoService {
       return;
     }
     this.transcodeFallbackAttempted = true;
+    // Safari cannot play the chunked fragmented-MP4 transcode through a plain
+    // <source> element (it reports networkState NETWORK_NO_SOURCE and never
+    // starts, no matter how fast the first fragment arrives). It needs the
+    // stream fed through Media Source Extensions instead - a fully separate
+    // playback mode (see MseTranscodeService). Hand off there and return; every
+    // other browser (Chrome, Firefox, Vivaldi, ...) plays the <source> path
+    // below fine and keeps it, untouched. Gated on Safari specifically, not just
+    // "MSE available", so the blast radius is the one broken browser.
+    if (MseTranscodeService.isSupported() && MseTranscodeService.isSafari()) {
+      this.retryViaTranscoderMse(item, reason);
+      return;
+    }
     // From here on the element plays a forward-only pipe: seeks must restart
     // the stream instead of setting video.currentTime (see onSeek). The first
     // load always starts at the beginning, so the offset is 0.
@@ -715,6 +742,40 @@ export class VideoService {
     // waiting for a consumer to notice: this runs for every player (the page
     // player and the XR player both reach here), and the answer lands in
     // effectiveDuration for whoever asks next.
+    this.getProbedDuration(item);
+  }
+
+  /**
+   * Safari playback mode for the server transcode - fully separate from the
+   * <source>-element path above (see MseTranscodeService). Safari will not play
+   * the chunked fragmented-MP4 transcode through a <source> child, so the same
+   * stream is instead fetched and fed through Media Source Extensions, driving
+   * the element via video.src (an object URL).
+   *
+   * Everything downstream still works unchanged: playingViaTranscoder is set so
+   * effectiveDuration / position reporting / the seek-restart model all behave
+   * as they do for the <source> transcode, and the probed duration is fetched
+   * for the same reason. The only difference is HOW the bytes reach the element.
+   */
+  private retryViaTranscoderMse(item: MediaItem, reason: string): void {
+    const video = this.videoNode;
+    if (!video) {
+      return;
+    }
+    this.playingViaTranscoder = true;
+    this.playingViaMse = true;
+    this.transcodeStartOffsetSecs = 0;
+    console.warn('[VideoService] cannot play "' + item.name + '" in this browser (' + reason + '); retrying via the server transcoder (MSE).');
+    // Drop the direct-playback <source> child: the MSE service drives the
+    // element through video.src, and a leftover <source> would compete with it.
+    this.removeVideoSource();
+    this.mseTranscodeService.play(
+      video,
+      this.getTranscodeUrl(item),
+      () => this.reportTranscodeFailure()
+    );
+    // The transcode stream cannot carry its own duration (see effectiveDuration),
+    // so ask the server now, exactly as the <source> path does.
     this.getProbedDuration(item);
   }
 
@@ -912,6 +973,24 @@ export class VideoService {
     const target = Math.max(0, Math.min(timeInSeconds, this.effectiveDuration));
     const wasPlaying = !video.paused;
     this.transcodeStartOffsetSecs = target;
+    // Safari MSE mode: rebuild the MediaSource around a fresh fetch at the
+    // target position (the stream is forward-only, so a seek is a restart).
+    // The offset set above keeps position reporting correct for the new
+    // stream, whose timestamps start at 0 again.
+    if (this.playingViaMse) {
+      this.mseTranscodeService.restartAt(
+        video,
+        this.getTranscodeUrl(item, target),
+        () => this.reportTranscodeFailure()
+      );
+      if (wasPlaying) {
+        const playPromise = video.play();
+        if (playPromise) {
+          playPromise.catch(() => { /* see above */ });
+        }
+      }
+      return;
+    }
     this.setVideoSource(this.getTranscodeUrl(item, target));
     this.loadVideo();
     if (wasPlaying) {
