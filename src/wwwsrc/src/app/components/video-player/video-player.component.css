@@ -966,12 +966,21 @@ button.video-control.pinned {
 }
 
 /* Debug playback stats overlay (?stats=1): top-left of the video container,
-   above everything, never intercepts pointer events. */
+   never intercepts pointer events.
+
+   z-index must stay BELOW --z-sticky (100). The video container deliberately
+   creates no stacking context (see .video-container), so this value lives in
+   the ROOT stacking context; anything >= 100 here paints over the toolbar's
+   hamburger dropdown (trapped in the toolbar's --z-sticky context) and over
+   the media sheet (--z-sheet) and modals (--z-modal). It was 400, which put
+   it above all of them. --z-player-overlay keeps the overlay above the video
+   and the loading spinner (z-index 1) while staying under every floating
+   layer. */
 .playback-stats {
     position: absolute;
     top: 8px;
     left: 8px;
-    z-index: 400;
+    z-index: var(--z-player-overlay);
     padding: 6px 8px;
     background: rgba(0, 0, 0, 0.65);
     color: #00ff00;

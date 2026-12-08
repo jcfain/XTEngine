@@ -37,9 +37,12 @@ public:
 
     // Hardware decode/encode backends the transcoder can run on. None keeps
     // the software pipeline (libx264); the others keep the frames on the GPU
-    // from decode to encode. Which one (if any) is usable is decided by
-    // gpuBackend() at runtime - never assumed from the build.
-    enum class GpuBackend { None, Nvidia, Vaapi, VideoToolbox };
+    // from decode to encode. VideoToolboxScaled is the macOS fallback for
+    // sources the zero-copy VT chain cannot handle (>1080p or odd dimensions):
+    // VT decode -> software scale -> VT encode. Which one (if any) is usable is
+    // decided by gpuBackend() / effectiveBackend() at runtime - never assumed
+    // from the build.
+    enum class GpuBackend { None, Nvidia, Vaapi, VideoToolbox, VideoToolboxScaled };
 
     // The hardware backend the transcoder should use on this host, probed
     // once, lazily, on the first transcode request: the bundled ffmpeg lists
@@ -82,9 +85,10 @@ public:
     // The backend to actually use for `input`. The VideoToolbox chain is
     // zero-copy (FFmpeg has no scale filter for VT surfaces), so it cannot
     // apply the 1080p-height decoder-safety cap nor force the even dimensions
-    // H.264 4:2:0 needs; sources that do not fit are routed to the software
-    // pipeline, whose software scale applies both. Other backends pass through
-    // unchanged.
+    // H.264 4:2:0 needs; sources that do not fit are routed to
+    // VideoToolboxScaled (VT decode -> software scale -> VT encode), which
+    // applies both caps while keeping decode and encode on the GPU. Other
+    // backends pass through unchanged.
     static GpuBackend effectiveBackend(const QString& input, GpuBackend backend);
 
     // Builds the ffmpeg argument list (WITHOUT the program name) that transcodes
@@ -108,9 +112,10 @@ public:
     // `backend` switches to a hardware pipeline (see gpuBackend): Nvidia uses
     // cuda decode + scale_cuda + h264_nvenc, Vaapi uses VAAPI decode +
     // scale_vaapi + h264_vaapi, VideoToolbox uses a zero-copy VT decode -> VT
-    // encode chain with no filter at all (see effectiveBackend for when it is
-    // chosen). The default GpuBackend::None keeps the software pipeline that
-    // runs everywhere.
+    // encode chain with no filter at all, and VideoToolboxScaled uses VT decode
+    // + software scale + VT encode for sources the zero-copy chain cannot take
+    // (see effectiveBackend for when each is chosen). The default
+    // GpuBackend::None keeps the software pipeline that runs everywhere.
     static QStringList buildTranscodeArgs(const QString& input, double startSeconds = 0.0,
                                           GpuBackend backend = GpuBackend::None);
 

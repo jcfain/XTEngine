@@ -756,7 +756,7 @@ export class VideoService {
     const disabled = setting !== undefined && setting.value === false;
     const message = disabled
       ? 'This video cannot be played in your browser, and server-side transcoding is turned off. Enable "Server-side transcoding" in Settings to play it.'
-      : 'This video cannot be played in your browser, and the server transcode failed. Check that server-side transcoding is enabled and the ffmpeg codec pack is installed.';
+      : 'This video cannot be played in your browser, and the server transcode failed. Check that server-side transcoding is enabled in Settings.';
     console.warn('[VideoService] server transcode failed:', message);
     this.transcodeFailedSubject.next(message);
   }

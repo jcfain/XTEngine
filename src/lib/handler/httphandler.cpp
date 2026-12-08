@@ -1820,8 +1820,18 @@ QFuture<QHttpServerResponse> HttpHandler::handleVideoStream(const QHttpServerReq
             qint64 chunkSize = SettingsHandler::getHTTPChunkSize();
             if(hasRange && endByte > 0)
             {
-                // Closed range from client (bytes=N-M): honor it exactly (inclusive)
+                // Closed range from client (bytes=N-M): honor it, but never in
+                // one shot. A full-file closed range (bytes=0-<size-1>, which
+                // preloaders and some browsers send) would otherwise read the
+                // entire file into a single QByteArray - multi-GB sources fail
+                // that read outright ("Short read: expected N bytes, got 0" ->
+                // 500). Cap the response at the configured chunk size; a short
+                // 206 is legal and the client fetches the remainder with
+                // follow-up range requests, exactly like the open-ended path.
                 endByte = qMin(endByte, fileSize - 1);
+                const qint64 maxEnd = startByte + chunkSize - 1;
+                if (endByte > maxEnd)
+                    endByte = maxEnd;
                 chunkSize = endByte - startByte + 1;
             }
             else if(hasRange)
@@ -1977,11 +1987,12 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
             .arg(backend == Transcoder::GpuBackend::Nvidia ? QStringLiteral("NVDEC+NVENC")
                  : backend == Transcoder::GpuBackend::Vaapi ? QStringLiteral("VAAPI")
                  : backend == Transcoder::GpuBackend::VideoToolbox ? QStringLiteral("VideoToolbox")
-                                                                   : QStringLiteral("software"))
+                 : backend == Transcoder::GpuBackend::VideoToolboxScaled ? QStringLiteral("VideoToolbox+scaled")
+                                                                         : QStringLiteral("software"))
             .arg(startSeconds));
         ctx->elapsed.start();
         Transcoder::startTranscode(filename, this,
-            [res, ctx](QByteArray data) {
+            [res, ctx, filename](QByteArray data) {
                 if(res->isResponseCanceled())
                     return;
                 if(!ctx->headersSent) {
@@ -1991,6 +2002,13 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
                 ctx->gotData = true;
                 ctx->bytesSent += data.size();
                 ++ctx->chunks;
+                if (ctx->chunks == 1) {
+                    // First-byte latency: how long the browser waited for the
+                    // first encoded fragment. A multi-second value here is why a
+                    // player gives up on a slow transcode before it ever plays.
+                    LogHandler::Debug(QString("Transcode first byte after %1 ms: %2")
+                        .arg(ctx->elapsed.elapsed()).arg(filename));
+                }
                 // Every 5 s of stream: how much has gone out and at what rate.
                 // A rate that collapses mid-playback means the server side
                 // starved; a steady rate with choppy video means the browser

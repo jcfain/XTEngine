@@ -24,6 +24,7 @@ private slots:
     void buildTranscodeArgsWithGpuUsesNvdecAndNvenc();
     void buildTranscodeArgsWithVaapiBackendUsesVaapiDecodeAndEncode();
     void buildTranscodeArgsWithVideoToolboxBackendUsesZeroCopyChain();
+    void buildTranscodeArgsWithVideoToolboxScaledBackendUsesVtDecodeAndEncode();
     void ffmpegLookupIsSelfConsistent();
     void librarySearchPathsIsWellFormed();
 };

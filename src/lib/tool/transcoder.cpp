@@ -437,10 +437,14 @@ Transcoder::GpuBackend Transcoder::effectiveBackend(const QString& input, GpuBac
 {
     if (backend != GpuBackend::VideoToolbox)
         return backend;
-    // The VT chain is zero-copy: FFmpeg has no scale filter for VT surfaces,
-    // so the chain cannot apply the 1080p-height decoder-safety cap nor force
-    // the even dimensions H.264 4:2:0 needs. Route anything that does not fit
-    // straight to the software pipeline, whose software scale applies both.
+    // The zero-copy VT chain has no scale filter for VT surfaces, so it cannot
+    // apply the 1080p-height decoder-safety cap nor force the even dimensions
+    // H.264 4:2:0 needs. Route anything that does not fit to VideoToolboxScaled
+    // instead of the software pipeline: VT decode -> software scale (which
+    // applies both caps) -> VT encode. That keeps the expensive decode and
+    // encode on the GPU - a 13 MPa SBS source in pure software is slow enough
+    // that the browser gives up on the first fragment - while still producing
+    // the capped, even-dimensioned output browsers require.
     int width = 0;
     int height = 0;
     if (!probeResolution(input, width, height)) {
@@ -448,9 +452,9 @@ Transcoder::GpuBackend Transcoder::effectiveBackend(const QString& input, GpuBac
         return GpuBackend::None;
     }
     if (height > 1080 || (width % 2) != 0 || (height % 2) != 0) {
-        LogHandler::Debug(QString("Transcoder: source %1x%2 not zero-copy VT compatible (>1080p or odd dimensions); using software pipeline.")
+        LogHandler::Debug(QString("Transcoder: source %1x%2 not zero-copy VT compatible (>1080p or odd dimensions); using VT decode + software scale + VT encode.")
                               .arg(width).arg(height));
-        return GpuBackend::None;
+        return GpuBackend::VideoToolboxScaled;
     }
     return backend;
 }
@@ -479,7 +483,13 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
         // values fall through to a plain full-file transcode.
         args << "-ss" << QString::number(startSeconds, 'f', 3);
     }
-    if (backend != GpuBackend::None) {
+    if (backend == GpuBackend::VideoToolboxScaled) {
+        // VT decode, but deliberately NO -hwaccel_output_format: the software
+        // scale below needs the frames in system memory, so ffmpeg downloads
+        // them from the VT surfaces itself. (The zero-copy VideoToolbox chain
+        // keeps them on the GPU and sets the output format; this one must not.)
+        args << "-hwaccel" << "videotoolbox";
+    } else if (backend != GpuBackend::None) {
         // Explicit backend, never "-hwaccel auto": auto may settle for vdpau
         // or vulkan (both are listed ahead of cuda) and the hardware filter
         // chain below would then fail on software frames.
@@ -526,6 +536,17 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
              << "-b:v" << "10M"
              // Same keyframe interval as every other path: fragmented MP4
              // fragments are emitted at keyframes.
+             << "-g" << "60";
+    } else if (backend == GpuBackend::VideoToolboxScaled) {
+        // VT decode -> software scale -> VT encode (see effectiveBackend). The
+        // scale applies the same 1080p-height decoder-safety cap and even
+        // dimensions as the software path; -2 keeps the width even. The VT
+        // encoder keeps the encode off the CPU. Bitrate mode because the VT
+        // encoder rejects qscale on most macOS; 10 Mbps matches the other paths.
+        args << "-vf" << "scale=w=-2:h='min(1080,ih)'"
+             << "-c:v" << "h264_videotoolbox"
+             << "-b:v" << "10M"
+             << "-pix_fmt" << "yuv420p"
              << "-g" << "60";
     } else {
         // Decoder safety cap: sources can carry oversized frames (side-by-side

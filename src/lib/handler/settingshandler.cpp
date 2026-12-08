@@ -269,8 +269,8 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
                              + " - decoders: " + codecList.join(", "));
             if(!probe.codecs.value("AV1", false))
                 LogHandler::Warn("AV1 decoding is not available in the FFmpeg backend. "
-                                 "AV1 videos will play audio only. Install the XTPlayer codec pack "
-                                 "(see helper_scripts) or enable 'Use the media backend of the OS'.");
+                                 "AV1 videos will play audio only. Enable 'Use the media backend of the OS' "
+                                 "in Settings to decode AV1 with the system decoder instead.");
         }
         else
         {

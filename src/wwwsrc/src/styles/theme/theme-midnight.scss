@@ -115,6 +115,8 @@
        so a new layer can be inserted without renumbering. CDK's overlay
        container is a fixed 1000; --z-cdk documents that band and the alerts
        align to it. */
+    --z-player-overlay: 50; /* in-player overlays that must stay under the toolbar
+                               dropdown / sheet / modals (debug playback stats) */
     --z-sticky: 100;      /* in-flow sticky headers + in-player chrome (controls, panels) */
     --z-sheet: 200;       /* full-screen media sheet */
     --z-modal: 300;       /* settings / properties / alt-scripts modals */
