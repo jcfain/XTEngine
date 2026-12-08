@@ -174,14 +174,13 @@ export class MseTranscodeService {
       this.fetchController = null;
     }
 
-    const mediaSource = this.mediaSource;
-    if (mediaSource && mediaSource.readyState === 'open') {
-      try {
-        mediaSource.endOfStream();
-      } catch {
-        // endOfStream on a source that is already ending throws; harmless.
-      }
-    }
+    // NOTE: deliberately NO endOfStream() here. stop() is teardown for
+    // seek / new-item / clear - not a natural stream end. Calling
+    // endOfStream() would make the element fire `ended`, which the player
+    // handles as auto-advance (playNext), so a seek would skip to the next
+    // video. The natural end is signalled in pumpFetch() when the fetch
+    // completes (done === true), which is the only place `ended` should
+    // fire.
 
     if (this.sourceBuffer) {
       try {
