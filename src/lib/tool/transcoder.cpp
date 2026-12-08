@@ -532,8 +532,15 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
         // by effectiveBackend(), which routes sources that do not fit to the
         // software pipeline. Bitrate mode because the VT encoder rejects
         // qscale on most macOS; 10 Mbps matches the software / NVENC target.
+        // -pix_fmt yuv420p: when VT decode fails (e.g. MPEG-4 Part 2 sources)
+        // and ffmpeg falls back to software decode, the frames land in system
+        // memory in whatever format the decoder chose. The VT encoder may not
+        // handle that gracefully; forcing yuv420p gives it the standard 8-bit
+        // 4:2:0 layout it expects. Harmless when VT decode succeeds (the
+        // encoder ignores the hint for GPU surfaces).
         args << "-c:v" << "h264_videotoolbox"
              << "-b:v" << "10M"
+             << "-pix_fmt" << "yuv420p"
              // Same keyframe interval as every other path: fragmented MP4
              // fragments are emitted at keyframes.
              << "-g" << "60";

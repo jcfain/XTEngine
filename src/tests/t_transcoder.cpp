@@ -204,6 +204,10 @@ void T_Transcoder::buildTranscodeArgsWithVideoToolboxBackendUsesZeroCopyChain()
     QCOMPARE(valueAfter(args, "-hwaccel_output_format"), QString("videotoolbox"));
     QCOMPARE(valueAfter(args, "-c:v"), QString("h264_videotoolbox"));
     QCOMPARE(valueAfter(args, "-b:v"), QString("10M"));
+    // -pix_fmt yuv420p guards the software-decode fallback: when VT decode
+    // fails (e.g. MPEG-4 Part 2) the frames land in system memory and the VT
+    // encoder needs the standard 8-bit 4:2:0 layout. Harmless on the GPU path.
+    QCOMPARE(valueAfter(args, "-pix_fmt"), QString("yuv420p"));
     QVERIFY(!args.contains("-vf"));
     QCOMPARE(valueAfter(args, "-g"), QString("60"));
     // The hwaccel options are input options: they must precede -i.
