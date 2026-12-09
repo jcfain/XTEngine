@@ -71,6 +71,13 @@ export class MediaListItemComponent implements OnInit, OnChanges, AfterViewCheck
   get widthPX(): string {
     return this.width + "px";
   }
+  // Hover pop scale: grows the card by a fixed 8px total (4px per side) so it
+  // always fits inside the 5px item margins (10px gap) and never covers a
+  // neighbor, regardless of the current thumb size. Bound to the item as
+  // --media-item-pop-scale (see the :hover rule in the component css).
+  get popScale(): number {
+    return this.width > 0 ? (this.width + 8) / this.width : 1.03;
+  }
   get heightPX(): string {
     return this.height + "px";
   }

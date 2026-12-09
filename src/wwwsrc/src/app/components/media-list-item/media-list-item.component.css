@@ -102,6 +102,12 @@
     overflow: hidden;
     border-radius: 8px;
     margin: 5px;
+    /* Hover pop: the scale-up and the layered shadow animate together
+       (see the :hover rules below). */
+    transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
+    /* Dark "depth" shadow layered underneath each colored state glow so the
+       card reads as lifted off the page (3D) rather than just outlined. */
+    --media-item-lift-shadow: 0 14px 22px -8px rgba(0, 0, 0, 0.65), 0 4px 8px -2px rgba(0, 0, 0, 0.45);
     /* content-visibility: auto;
     contain-intrinsic-size: 1px 500px; */
     display: flex;
@@ -119,6 +125,12 @@
 
 .media-item:hover {
     cursor: pointer;
+    /* Pop off the page: scale up just enough to fill the 5px item margins
+       without touching a neighbor (the scale is derived from the item width -
+       see popScale in the component), and raise it above its siblings so the
+       lifted shadow paints on top of them. */
+    transform: scale(var(--media-item-pop-scale, 1.03));
+    z-index: 1;
 }
 
 .media-item.media-item-playing:hover {
@@ -259,7 +271,7 @@
 
 .media-item:not(.media-item-playing):hover {
     color: var(--media-item-hover-color);
-    box-shadow: var(--media-item-glow-hover);
+    box-shadow: var(--media-item-glow-hover), var(--media-item-lift-shadow);
 }
 
 .media-item:not(.media-item-playing):hover .name {
@@ -268,7 +280,7 @@
 
 .media-item-noscript:not(.media-item-playing):hover {
     color: var(--media-item-noscript-hover-color);
-    box-shadow: var(--media-item-glow-noscript);
+    box-shadow: var(--media-item-glow-noscript), var(--media-item-lift-shadow);
 }
 
 .media-item-noscript:not(.media-item-playing) .name {
@@ -281,7 +293,7 @@
 
 .media-item-mfs:not(.media-item-playing):hover {
     color: var(--media-item-mfs-hover-color);
-    box-shadow: var(--media-item-glow-mfs);
+    box-shadow: var(--media-item-glow-mfs), var(--media-item-lift-shadow);
 }
 
 .media-item-mfs:not(.media-item-playing) .name {
@@ -311,7 +323,7 @@
 
 .media-item-sfma:not(.media-item-playing):hover {
     color: var(--media-item-sfma-color);
-    box-shadow: var(--media-item-glow-sfma);
+    box-shadow: var(--media-item-glow-sfma), var(--media-item-lift-shadow);
 }
 
 .media-item-sfma:not(.media-item-playing) .name {
@@ -341,7 +353,7 @@
 
 .media-item-alt-noscript:not(.media-item-playing):hover {
     color: var(--media-item-alt-noscript-color);
-    box-shadow: var(--media-item-glow-sfma);
+    box-shadow: var(--media-item-glow-sfma), var(--media-item-lift-shadow);
 }
 
 .media-item-alt-noscript:not(.media-item-playing) .name {
