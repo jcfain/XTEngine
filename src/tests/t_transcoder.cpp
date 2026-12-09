@@ -145,21 +145,24 @@ void T_Transcoder::buildTranscodeArgsCapsResolutionForBrowserDecoders()
 
 void T_Transcoder::buildTranscodeArgsWithGpuUsesNvdecAndNvenc()
 {
-    // The GPU pipeline keeps the frames on the card from decode to encode:
-    // explicit cuda hwaccel (never "-hwaccel auto", which may settle for
-    // vdpau/vulkan and then fail on software frames), scale_cuda for the same
-    // 1080p-height safety cap, and h264_nvenc as the encoder.
+    // The GPU pipeline: explicit cuda hwaccel (never "-hwaccel auto", which
+    // may settle for vdpau/vulkan and then fail on software frames), NVDEC
+    // decode, software scale+format filter chain (applies the 1080p cap and
+    // converts 10-bit sources to 8-bit for h264_nvenc), NVENC encode.
     const QStringList args = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 0.0,
                                                             Transcoder::GpuBackend::Nvidia);
 
     QCOMPARE(valueAfter(args, "-hwaccel"), QString("cuda"));
-    QCOMPARE(valueAfter(args, "-hwaccel_output_format"), QString("cuda"));
+    // No -hwaccel_output_format: the software scale+format chain needs the
+    // frames in system memory, so NVDEC downloads them itself.
+    QVERIFY(!args.contains("-hwaccel_output_format"));
     QCOMPARE(valueAfter(args, "-c:v"), QString("h264_nvenc"));
-    QVERIFY(valueAfter(args, "-vf").startsWith(QLatin1String("scale_cuda=")));
-    // No separate format filter: it would demand a hw<->sw conversion the
-    // filter graph cannot negotiate; the cuda frames go straight to NVENC.
-    QVERIFY(!valueAfter(args, "-vf").contains(QLatin1String("format=")));
-    // The hwaccel options are input options: they must precede -i.
+    QVERIFY(valueAfter(args, "-vf").startsWith(QLatin1String("scale=")));
+    // The format=nv12 filter converts 10-bit sources to 8-bit for NVENC.
+    QVERIFY(valueAfter(args, "-vf").contains(QLatin1String("format=nv12")));
+    // The 1080p-height decoder-safety cap survives on the hardware path too.
+    QVERIFY(valueAfter(args, "-vf").contains(QLatin1String("1080")));
+    // The hwaccel option is an input option: it must precede -i.
     QVERIFY(indexOf(args, "-hwaccel") < indexOf(args, "-i"));
     // The seek flag keeps its position (demuxer seek, before the input).
     const QStringList seeking = Transcoder::buildTranscodeArgs("/media/library/video.mkv", 125.5,

@@ -124,16 +124,20 @@ FFmpegRun runFFmpegCapture(const QStringList& args, int timeoutMs = 15000)
 // the functional probe, so the two can never drift apart. Same 1080p-height
 // decoder-safety cap as the software path, expressed per backend.
 //
-// Note the per-backend shape: the surface format is NOT set with a separate
-// format=nv12 filter. That filter is a software-format filter - after a
-// hardware scale it demands a hw->sw->hw conversion ffmpeg cannot negotiate
-// ("Impossible to convert between the formats supported by ... and
-// 'auto_scale_0'"). NVENC takes the cuda frames as they are; scale_vaapi
-// carries the surface format as one of its own options.
+// NVIDIA: the frames are downloaded from NVDEC to system memory (no
+// -hwaccel_output_format), so the software scale filter can apply both the
+// 1080p cap and the 10->8 bit conversion that h264_nvenc requires (it
+// rejects 10-bit input). scale_cuda cannot do the conversion - it has no
+// format option - and a separate format filter after scale_cuda demands a
+// hw->sw->hw conversion ffmpeg cannot negotiate.
+//
+// VAAPI: scale_vaapi carries the surface format as one of its own options
+// (format=nv12), so the 10->8 conversion happens within the VAAPI surface
+// pipeline without a download.
 QString hardwareFilterChain(Transcoder::GpuBackend backend)
 {
     if (backend == Transcoder::GpuBackend::Nvidia) {
-        return QStringLiteral("scale_cuda=w='floor(min(iw,1080*iw/ih)/2)*2':h='floor(min(ih,1080)/2)*2'");
+        return QStringLiteral("scale=w='floor(min(iw,1080*iw/ih)/2)*2':h='floor(min(ih,1080)/2)*2',format=nv12");
     }
     return QStringLiteral("scale_vaapi=w='floor(min(iw,1080*iw/ih)/2)*2':h='floor(min(ih,1080)/2)*2':format=nv12");
 }
@@ -148,8 +152,10 @@ bool probeHardwareChain(Transcoder::GpuBackend backend, const QString& probeFile
     // picks up.
     QStringList args({QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error")});
     if (backend == Transcoder::GpuBackend::Nvidia) {
-        args << QStringLiteral("-hwaccel") << QStringLiteral("cuda")
-             << QStringLiteral("-hwaccel_output_format") << QStringLiteral("cuda");
+        // No -hwaccel_output_format: the software scale+format filter chain
+        // needs the frames in system memory, so NVDEC downloads them itself.
+        // This matches the transcode path exactly.
+        args << QStringLiteral("-hwaccel") << QStringLiteral("cuda");
     } else if (backend == Transcoder::GpuBackend::VideoToolbox) {
         args << QStringLiteral("-hwaccel") << QStringLiteral("videotoolbox")
              << QStringLiteral("-hwaccel_output_format") << QStringLiteral("videotoolbox");
@@ -489,6 +495,15 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
         // them from the VT surfaces itself. (The zero-copy VideoToolbox chain
         // keeps them on the GPU and sets the output format; this one must not.)
         args << "-hwaccel" << "videotoolbox";
+    } else if (backend == GpuBackend::Nvidia) {
+        // NVDEC decode, but deliberately NO -hwaccel_output_format: the
+        // software scale+format filter chain below needs the frames in system
+        // memory, so NVDEC downloads them itself. This also allows the 10->8
+        // bit conversion that h264_nvenc requires - it rejects 10-bit input,
+        // and the conversion cannot happen on cuda surfaces (scale_cuda has no
+        // format option, and a separate format filter after it demands a
+        // hw->sw->hw round-trip ffmpeg cannot negotiate).
+        args << "-hwaccel" << "cuda";
     } else if (backend != GpuBackend::None) {
         // Explicit backend, never "-hwaccel auto": auto may settle for vdpau
         // or vulkan (both are listed ahead of cuda) and the hardware filter
@@ -504,9 +519,11 @@ QStringList Transcoder::buildTranscodeArgs(const QString& input, double startSec
          << "-map" << "0:a:0?";
     if (backend == GpuBackend::Nvidia) {
         // The same 1080p-height decoder-safety cap as the software path (see
-        // below), expressed as hardware filters: the scale filter keeps the
-        // frames on the GPU from decode to encode, format=nv12 keeps the
-        // H.264 8-bit.
+        // below), expressed as a software scale+format filter chain: the scale
+        // applies the cap and even dimensions, format=nv12 converts 10-bit
+        // sources to the 8-bit H.264 baseline that h264_nvenc requires. The
+        // frames live in system memory between NVDEC and NVENC (see the
+        // -hwaccel block above for why -hwaccel_output_format is not set).
         args << "-vf" << hardwareFilterChain(backend)
              << "-c:v" << "h264_nvenc"
              << "-preset" << "p5"
