@@ -78,6 +78,7 @@ struct SettingKeys {
     static inline const QString useDTRAndRTS = "useDTRAndRTS";
     static inline const QString httpChunkSizeMB = "httpChunkSizeMB";
     static inline const QString webTranscoding = "webTranscoding";
+    static inline const QString enableHardwareEncoding = "enableHardwareEncoding";
     static inline const QString playbackRateStep = "playbackRateStep";
     static inline const QString disableAutoThumbGeneration = "disableAutoThumbGeneration";
     static inline const QString enableMediaManagement = "enableMediaManagement";
@@ -177,8 +178,9 @@ public:
         {SettingProfile::System, SettingGroups::tcode, SettingKeys::disableUDPHeartBeat, FormControlTypes::Checkbox, true, "Disable UDP heartbeat", "Disable periodic UDP ping.", false, false},
         {SettingProfile::System, SettingGroups::tcode, SettingKeys::disableTCodeValidation, FormControlTypes::Checkbox, true, "Disable TCode validation", "Disable the D1 validation when connecting to a tcode device.", false, false},
         {SettingProfile::System, SettingGroups::serial, SettingKeys::useDTRAndRTS, FormControlTypes::Checkbox, false, "Disable serial RTS/DTS", "Disable serial RTS/DTS when connecting via serial.", false, false},
-        {SettingProfile::System, SettingGroups::web, SettingKeys::httpChunkSizeMB, FormControlTypes::Double, 26.214400, "Media streaming chunk size", "The chunk sise the web browser should ask for when steaming media.", true, false},
+        {SettingProfile::System, SettingGroups::web, SettingKeys::httpChunkSizeMB, FormControlTypes::Double, 26.214400, "Media streaming chunk size", "The maximum amount of media data (in MB) the server sends per streaming request. The player automatically requests more with follow-up requests as it buffers, so this limits the size of a single response, not playback. Larger values mean fewer requests but more server memory and latency per request.", true, false},
         {SettingProfile::System, SettingGroups::web, SettingKeys::webTranscoding, FormControlTypes::Checkbox, false, "Server-side transcoding (experimental)", "When a browser cannot play a video's codec (e.g. HEVC video or DTS audio), transcode it to H.264/AAC on the server.", false, false},
+        {SettingProfile::System, SettingGroups::web, SettingKeys::enableHardwareEncoding, FormControlTypes::Checkbox, true, "Enable hardware encoding", "Use GPU hardware encoding (NVENC, VAAPI, or VideoToolbox) when transcoding. When disabled, transcoding uses software encoding (libx264) which is slower but may be more compatible.", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::playbackRateStep, FormControlTypes::Double, 0.01, "Playback rate step", "The amount to change the playback rate by when using gamepad or input scroller.", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::videoIncrement, FormControlTypes::Int, 10, "Video seek increment", "The number of seconds to seek forward (double click/tap the right side of the video) or backward (left side).", false, false},
         {SettingProfile::System, SettingGroups::media, SettingKeys::disableAutoThumbGeneration, FormControlTypes::Checkbox, false, "Disable automatic thumb generation", "If checked, when a new media item has been found, no thumb will be automattically generated. Manual generation will still be attemped..", false, false},

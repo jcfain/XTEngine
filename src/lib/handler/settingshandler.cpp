@@ -443,7 +443,6 @@ void SettingsHandler::Load(QSettings* settingsToLoadFrom)
         setHttpServerRootDefault();
     }
     _httpPort = settingsToLoadFrom->value("httpPort", 80).toInt();
-    _webSocketPort = settingsToLoadFrom->value("webSocketPort").toInt();
     _httpThumbQuality = settingsToLoadFrom->value("httpThumbQuality", -1).toInt();
 
     _funscriptOffsetStep = settingsToLoadFrom->value("funscriptOffsetStep", 100).toInt();
@@ -895,7 +894,6 @@ void SettingsHandler::Save(QSettings* settingsToSaveTo)
         else
             settingsToSaveTo->setValue("httpServerRoot", _httpServerRoot);
         settingsToSaveTo->setValue("httpPort", _httpPort);
-        settingsToSaveTo->setValue("webSocketPort", _webSocketPort);
         settingsToSaveTo->setValue("httpThumbQuality", _httpThumbQuality);
 
         settingsToSaveTo->setValue("funscriptModifierStep", _funscriptModifierStep);
@@ -3453,16 +3451,6 @@ void SettingsHandler::setHTTPPort(int value)
     _httpPort = value;
     settingsChangedEvent(true);
 }
-int SettingsHandler::getWebSocketPort()
-{
-    return _webSocketPort;
-}
-void SettingsHandler::setWebSocketPort(int value)
-{
-    QMutexLocker locker(&mutex);
-    _webSocketPort = value;
-    settingsChangedEvent(true);
-}
 int SettingsHandler::getHttpThumbQuality()
 {
     return _httpThumbQuality;
@@ -3708,7 +3696,6 @@ bool SettingsHandler::_skipPlayingSTandAloneFunscriptsInLibrary;
 bool SettingsHandler::_enableHttpServer;
 QString SettingsHandler::_httpServerRoot;
 int SettingsHandler::_httpPort;
-int SettingsHandler::_webSocketPort;
 int SettingsHandler::_httpThumbQuality;
 
 double SettingsHandler::_funscriptModifierStep;

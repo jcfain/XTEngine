@@ -2071,6 +2071,16 @@ void HttpHandler::handleTranscodeStream(const QHttpServerRequest &request, QHttp
     // probes it for the VideoToolbox zero-copy routing, and on a cache miss
     // that shells out to ffmpeg - which must stay off the server thread, same
     // as the GPU probe. probeInfoCached() is a stat-only check.
+    // Check the enableHardwareEncoding setting: if disabled, force software transcoding.
+    // This gives users control over whether to use GPU hardware encoding or fall back
+    // to software (libx264). Note: if webTranscoding is disabled, the WebUI won't
+    // request transcoding at all, so this check is never reached in that case.
+    const bool hardwareEncodingEnabled = SettingsHandler::getSetting(SettingKeys::enableHardwareEncoding).toBool();
+    if (!hardwareEncodingEnabled) {
+        LogHandler::Debug("Transcode: enableHardwareEncoding setting is disabled, using software pipeline");
+        ctx->start(Transcoder::GpuBackend::None);
+        return;
+    }
     if (Transcoder::gpuProbeDone() && Transcoder::probeInfoCached(filename)) {
         ctx->start(Transcoder::effectiveBackend(filename, Transcoder::gpuBackend()));
     } else {

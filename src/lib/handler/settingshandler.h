@@ -390,8 +390,6 @@ public:
     static void setWebTranscoding(bool value);
     static int getHTTPPort();
     static void setHTTPPort(int value);
-    static int getWebSocketPort();
-    static void setWebSocketPort(int value);
     static int getHttpThumbQuality();
     static void setHttpThumbQuality(int value);
 
@@ -635,7 +633,6 @@ private:
     //static qint64 _httpChunkSize;
     static int _httpPort;
     static int _httpThumbQuality;
-    static int _webSocketPort;
     static bool _showVRInLibraryView;
 
 
