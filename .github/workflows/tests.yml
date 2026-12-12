@@ -6,7 +6,10 @@
 # engine build - so it finishes in a couple of minutes on one runner.
 #
 # Runs on every push to Development/main so engine-only changes get a
-# correctness signal (the XTPlayer nightly only builds when XTPlayer moves).
+# correctness signal. After the tests pass on a Development push, the
+# trigger-nightly job dispatches an 'xengine-updated' event to XTPlayer so
+# the nightly rebuilds against the new engine without waiting for an
+# XTPlayer commit (XTPlayer's nightly.yml listens for that event type).
 # =============================================================================
 name: Tests
 
@@ -66,3 +69,50 @@ jobs:
         run: |
           export PATH="${GITHUB_WORKSPACE}/qt6/bin:$PATH"
           bash src/tests/run_tests.sh
+
+  trigger-nightly:
+    name: Kick off XTPlayer nightly
+    needs: unit
+    # Only Development pushes feed the nightly (XTPlayer builds Development
+    # of both repos); main pushes and PRs don't trigger it.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/Development'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch to XTPlayer
+        # The default GITHUB_TOKEN is scoped to THIS repo and cannot dispatch
+        # to another repository, so this uses a PAT stored as the
+        # XTPLAYER_DISPATCH_TOKEN repository secret. RECOMMENDED: a
+        # fine-grained PAT with the SMALLEST surface area:
+        #   - Resource owner: jcfain (your account)
+        #   - Repository access: Only select repositories -> jcfain/XTPlayer
+        #   - Permissions: Contents: Read and write (the only permission the
+        #     dispatch endpoint requires for fine-grained tokens)
+        #   - Expiration: e.g. 1 year
+        # (A classic PAT with 'repo' scope also works, but that scope covers
+        # EVERY repo on the account - avoid if possible.)
+        #
+        # RENEWAL (when the token expires / is revoked, this job fails with
+        # HTTP 401/403 and the error annotation below):
+        #   1. https://github.com/settings/personal-access-tokens -> Generate new token
+        #   2. Same settings as above (XTPlayer only, Contents: write)
+        #   3. jcfain/XTEngine -> Settings -> Secrets and variables -> Actions
+        #      -> update XTPLAYER_DISPATCH_TOKEN with the new token value.
+        # Until renewed, XTPlayer nightlies only build on XTPlayer pushes.
+        env:
+          GH_TOKEN: ${{ secrets.XTPLAYER_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS -o /tmp/dispatch-response -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H 'Accept: application/vnd.github+json' \
+            https://api.github.com/repos/jcfain/XTPlayer/dispatches \
+            -d "{\"event_type\": \"xengine-updated\", \"client_payload\": {\"sha\": \"${GITHUB_SHA}\"}}")
+          if [ "$status" = "204" ]; then
+            echo "Dispatched 'xengine-updated' to XTPlayer for commit ${GITHUB_SHA}."
+          else
+            echo "::error title=XTPlayer nightly dispatch failed (HTTP ${status})::$(cat /tmp/dispatch-response)"
+            if [ "$status" = "401" ] || [ "$status" = "403" ]; then
+              echo "::error::The XTPLAYER_DISPATCH_TOKEN secret is missing, expired, or revoked. RENEW IT: (1) https://github.com/settings/personal-access-tokens -> Generate new fine-grained token: repository access 'Only select repositories' -> jcfain/XTPlayer, permission 'Contents: Read and write'; (2) jcfain/XTEngine -> Settings -> Secrets and variables -> Actions -> update XTPLAYER_DISPATCH_TOKEN. Until then, XTPlayer nightlies only build on XTPlayer pushes (the Mon/Thu schedule safety net still applies)."
+            fi
+            exit 1
+          fi
