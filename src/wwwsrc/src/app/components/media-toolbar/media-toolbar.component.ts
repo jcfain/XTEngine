@@ -143,6 +143,14 @@ export class MediaToolbarComponent implements OnInit, OnDestroy {
     this.updateState({ tcodeActionsInputHidden: !this.tcodeActionsInputHidden });
   }
 
+  // The TCode drawer's X button emits close. Route it through the shared
+  // state service (not the local field) so both toolbar instances stay in
+  // sync - otherwise the next state$ emission (e.g. toggling the tag drawer)
+  // would re-mirror the stale open state and pop the drawer back open.
+  closeTcodeDrawer(): void {
+    this.updateState({ tcodeActionsInputHidden: true });
+  }
+
   onTagFilterTextChange(value: string): void {
     this.updateState({ tagFilterText: value });
   }
