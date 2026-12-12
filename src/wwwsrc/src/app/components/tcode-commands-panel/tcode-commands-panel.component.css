@@ -1,0 +1,42 @@
+/* Custom element hosts are inline by default - width on an inline element
+   is ignored. Blockify the host so the host width (full width in the video
+   player, .tcode-commands-embedded in the external player) resolves the
+   width chain. Same approach as MotionProfilesComponent. */
+:host {
+    display: block;
+}
+
+.tcode-commands-panel-container {
+    padding: 4px;
+    /* width is bound as 100% (content-box would add the padding on top and
+       overflow the row) - border-box keeps the padding inside the 100%. */
+    box-sizing: border-box;
+    overflow-y: auto;
+    flex-basis: 100%;
+    /* Lets the container shrink and scroll when a host (the video player)
+       caps the panel's height. */
+    min-height: 0;
+    /* Width is bound from the width input (each usage site sets it). */
+}
+
+/* Mirrors .motion-profiles-model so the panel looks like the motion profiles
+   row in both players: a single horizontal row of pills that scrolls
+   sideways when the commands overflow. */
+.tcode-commands-panel-model {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px;
+    max-height: var(--tcode-commands-panel-max-height, min(500px,calc(100vh - 200px)));
+    overflow-x: auto;
+}
+
+/* Momentary action buttons - no active/toggled state. The pill look itself
+   comes from the global .button--pill styles. */
+.button--pill {
+    display: block;
+    margin: 4px 0;
+    /* Never squish the pills - the row scrolls sideways instead. */
+    min-width: fit-content;
+    flex-shrink: 0;
+}

@@ -6,7 +6,7 @@
      (touchmove)="onSheetDragMove($event)"
      (touchend)="onSheetDragEnd()">
   <div class="toolbar-left">
-    <app-menu (tcodeClick)="toggleTcodeDrawer()"></app-menu>
+    <app-menu (tcodeClick)="toggleTcodeDrawer()" (profilesClick)="toggleProfilesDrawer()"></app-menu>
     <img class="toolbar-brand" src="://images/icons/XTP-icon.png" alt="XTP" />
   </div>
   <div class="toolbar-center">
@@ -60,6 +60,13 @@
 <div class="toolbar-drawer" [class.open]="!tcodeActionsInputHidden">
   <div class="drawer-inner">
     <app-tcode-commands (close)="closeTcodeDrawer()"></app-tcode-commands>
+  </div>
+</div>
+
+<!-- Profiles drawer: sits under the TCode drawer when both are open -->
+<div class="toolbar-drawer" [class.open]="!profilesInputHidden">
+  <div class="drawer-inner">
+    <app-motion-profiles-drawer (close)="closeProfilesDrawer()"></app-motion-profiles-drawer>
   </div>
 </div>
 

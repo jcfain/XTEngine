@@ -15,11 +15,20 @@
         <use href="#equalizer"></use>
       </svg>
     </button>
-    <button id="externalMotionProfilesButton" class="video-control video-control-main" [class.button-down]="motionProfilesOpen" (click)="toggleMotionProfiles()">
-      <svg class="player-button-icon">
-        <use href="#motion-profiles"></use>
-      </svg>
-    </button>
+    @if (hasMotionProfiles) {
+      <button id="externalMotionProfilesButton" class="video-control video-control-main" [class.button-down]="motionProfilesOpen" (click)="toggleMotionProfiles()">
+        <svg class="player-button-icon">
+          <use href="#motion-profiles"></use>
+        </svg>
+      </button>
+    }
+    @if (hasTCodeCommands) {
+      <button data-title="TCode commands" id="externalTCodeButton" class="video-control--action-tcode video-control video-control-other" [class.button-down]="tcodeCommandsOpen" (click)="toggleTCodeCommands()">
+        <svg class="tcode-button-icon" viewBox="0 0 357 109" xmlns="http://www.w3.org/2000/svg">
+          <use href="#tcode"></use>
+        </svg>
+      </button>
+    }
     <!-- Skip to next action / money shot are hidden for now - they need
           seeking in the external player (HereSphere/DeoVR), which doesn't
           work yet. The component methods are kept for when it does.
@@ -59,9 +68,17 @@
 
   <!-- Motion profiles: under the script status, full view width with a
        static 20vh height that scrolls on y. Opening it pushes the media
-       list down by exactly 20vh, like the script status. -->
-  @if (motionProfilesOpen) {
+       list down by exactly 20vh, like the script status. Gated on
+       hasMotionProfiles so it also disappears if the profile count drops
+       while open (mirrors the video player). -->
+  @if (hasMotionProfiles && motionProfilesOpen) {
     <app-motion-profiles class="motion-profiles-embedded" width="100%"></app-motion-profiles>
+  }
+
+  <!-- TCode commands: under the motion profiles, same push-down behaviour
+       (see .tcode-commands-embedded). -->
+  @if (hasTCodeCommands && tcodeCommandsOpen) {
+    <app-tcode-commands-panel class="tcode-commands-embedded" width="100%"></app-tcode-commands-panel>
   }
 
   <app-media-item-properties

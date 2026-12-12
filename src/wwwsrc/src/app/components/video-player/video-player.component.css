@@ -323,12 +323,13 @@ video {
     --script-status-max-height: none;
 }
 
-/* Motion profiles: a row inside the bottom controls bar (see the template)
-   that expands/collapses with the same 0.3s easing as the bar's show/hide
-   animation and rides the bar's slide/fade since it shares the parent. The
-   grid-rows 0fr -> 1fr trick animates the row to its natural (auto)
-   height; the bar's height tracker picks up the growth so the script
-   status wrapper follows. */
+/* Motion profiles / TCode commands: expandable rows inside the bottom
+   controls bar (see the template) that expand/collapse with the same 0.3s
+   easing as the bar's show/hide animation and ride the bar's slide/fade since
+   they share the parent. The grid-rows 0fr -> 1fr trick animates the row to
+   its natural (auto) height; the bar's height tracker picks up the growth so
+   the script status wrapper follows. The TCode commands row reuses these
+   classes so both panels have identical position, dimensions and animation. */
 .motion-profiles-row {
     display: grid;
     grid-template-rows: 0fr;
@@ -348,6 +349,10 @@ video {
 
 .motion-profiles-panel {
     --motion-profiles-max-height: none;
+}
+
+.tcode-commands-panel {
+    --tcode-commands-panel-max-height: none;
 }
 
 /* On mobile the video is full width, so the script status spans it too. */
@@ -717,6 +722,22 @@ button.video-control-other:not(:last-child) {
 
 .video-control--action-motion {
     background-color: lightskyblue;
+}
+
+.video-control--action-tcode {
+    background-color: peachpuff;
+}
+
+/* The TCode wordmark is much wider than it is tall - the default 16px
+   .player-button-icon cap would shrink it to an illegible sliver, so it gets
+   its own size (same proportion as the menu's wordmark). The #tcode symbol
+   paints with currentColor, so set the color to match the other black
+   player-button icons. */
+.video-control--action-tcode > svg.tcode-button-icon {
+    width: 32px;
+    height: 10px;
+    color: black;
+    flex-shrink: 0;
 }
 
 .video-control--action-begin {

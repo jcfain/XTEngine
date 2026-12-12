@@ -15,6 +15,7 @@ export interface MediaToolbarState {
     showInputHidden: boolean;
     thumbSizeInputHidden: boolean;
     tcodeActionsInputHidden: boolean;
+    profilesInputHidden: boolean;
     tagFilterText: string;
     tagSelectMode: 'include' | 'exclude';
 }
@@ -27,6 +28,7 @@ export class MediaToolbarStateService {
         showInputHidden: true,
         thumbSizeInputHidden: true,
         tcodeActionsInputHidden: true,
+        profilesInputHidden: true,
         tagFilterText: '',
         tagSelectMode: 'include'
     });

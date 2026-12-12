@@ -112,6 +112,15 @@
       </div>
     </div>
   }
+  @if (hasTCodeCommands) {
+    <!-- TCode commands: expanding row under the motion profiles row, reusing
+         the same row classes so the position, dimensions and animation match. -->
+    <div class="motion-profiles-row" [class.motion-profiles-row-visible]="tcodeCommandsOpen">
+      <div class="motion-profiles-row-inner">
+        <app-tcode-commands-panel class="tcode-commands-panel" width="100%"></app-tcode-commands-panel>
+      </div>
+    </div>
+  }
   <div id="bottom-top-controls" class="bottom-top-controls">
     <div class="bottom-top-controls-buttons">
       <button id="scriptStatusPlayerButton" class="video-control--action-script-status video-control video-control-other" [class.button-down]="scriptStatusOpen" (click)="toggleScriptStatus()">
@@ -123,6 +132,13 @@
         <button id="motionProfilesPlayerButton" class="video-control--action-motion video-control video-control-other" [class.button-down]="motionProfilesOpen" (click)="toggleMotionProfiles()">
           <svg class="player-button-icon">
             <use href="#motion-profiles"></use>
+          </svg>
+        </button>
+      }
+      @if(hasTCodeCommands) {
+        <button data-title="TCode commands" id="tcodeCommandsPlayerButton" class="video-control--action-tcode video-control video-control-other" [class.button-down]="tcodeCommandsOpen" (click)="toggleTCodeCommands()">
+          <svg class="tcode-button-icon" viewBox="0 0 357 109" xmlns="http://www.w3.org/2000/svg">
+            <use href="#tcode"></use>
           </svg>
         </button>
       }

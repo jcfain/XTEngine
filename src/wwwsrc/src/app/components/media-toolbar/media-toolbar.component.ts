@@ -7,6 +7,7 @@ import { debounceTime, distinctUntilChanged, Subject, Subscription } from 'rxjs'
 import { MessageHandlerService } from '../../services/message-handler.service';
 import { ServerService } from '../../services/server.service';
 import { TCodeCommandsComponent } from '../tcode-commands/tcode-commands.component';
+import { MotionProfilesDrawerComponent } from '../motion-profiles-drawer/motion-profiles-drawer.component';
 import { AppMenuComponent } from '../app-menu/app-menu.component';
 import { MediaListService } from '../../services/media-list-service';
 import { AppStateService } from '../../services/app-state.service';
@@ -16,7 +17,7 @@ import { MediaToolbarStateService, MediaToolbarState } from '../../services/medi
 
 @Component({
     selector: 'app-media-toolbar',
-    imports: [FormsModule, TCodeCommandsComponent, AppMenuComponent],
+    imports: [FormsModule, TCodeCommandsComponent, MotionProfilesDrawerComponent, AppMenuComponent],
     templateUrl: './media-toolbar.component.html',
     changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './media-toolbar.component.css'
@@ -143,12 +144,20 @@ export class MediaToolbarComponent implements OnInit, OnDestroy {
     this.updateState({ tcodeActionsInputHidden: !this.tcodeActionsInputHidden });
   }
 
-  // The TCode drawer's X button emits close. Route it through the shared
-  // state service (not the local field) so both toolbar instances stay in
+  toggleProfilesDrawer(): void {
+    this.updateState({ profilesInputHidden: !this.profilesInputHidden });
+  }
+
+  // The drawers' X buttons emit close. Route them through the shared
+  // state service (not the local fields) so both toolbar instances stay in
   // sync - otherwise the next state$ emission (e.g. toggling the tag drawer)
   // would re-mirror the stale open state and pop the drawer back open.
   closeTcodeDrawer(): void {
     this.updateState({ tcodeActionsInputHidden: true });
+  }
+
+  closeProfilesDrawer(): void {
+    this.updateState({ profilesInputHidden: true });
   }
 
   onTagFilterTextChange(value: string): void {
@@ -164,6 +173,7 @@ export class MediaToolbarComponent implements OnInit, OnDestroy {
   showInputHidden: boolean = true;
   thumbSizeInputHidden: boolean = true;
   tcodeActionsInputHidden: boolean = true;
+  profilesInputHidden: boolean = true;
   scriptInputHidden: boolean = true;
   tagFilterText: string = '';
   // Shared with the other toolbar instance via the state service - which set
@@ -200,6 +210,7 @@ export class MediaToolbarComponent implements OnInit, OnDestroy {
       this.showInputHidden = s.showInputHidden;
       this.thumbSizeInputHidden = s.thumbSizeInputHidden;
       this.tcodeActionsInputHidden = s.tcodeActionsInputHidden;
+      this.profilesInputHidden = s.profilesInputHidden;
       this.tagFilterText = s.tagFilterText;
       this.tagSelectMode = s.tagSelectMode;
     }));

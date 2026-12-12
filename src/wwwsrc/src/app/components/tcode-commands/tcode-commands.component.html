@@ -9,6 +9,15 @@
   </div>
 
   <div class="pill-scroll">
+    <div class="pill-grid">
+      @for (cmd of filteredCommands; track cmd) {
+        <button
+          class="button--pill"
+          [class.hidden]="cmd.hidden"
+          [title]="cmd.command"
+          (click)="sendCommand(cmd)">{{ cmd.name }}</button>
+      }
+    </div>
     @if (filteredCommands.length === 0) {
       <div class="list-empty">
         @if (commands.length === 0) {
@@ -17,13 +26,6 @@
           No commands match your filter.
         }
       </div>
-    }
-    @for (cmd of filteredCommands; track cmd) {
-      <button
-        class="button--pill"
-        [class.hidden]="cmd.hidden"
-        [title]="cmd.command"
-        (click)="sendCommand(cmd)">{{ cmd.name }}</button>
     }
   </div>
 </div>

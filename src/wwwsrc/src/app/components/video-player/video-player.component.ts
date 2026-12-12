@@ -14,6 +14,7 @@ import { MediaItemAltScriptsComponent } from '../media-item-alt-scripts/media-it
 import { MediaListOverlayService } from '../../services/media-list-overlay.service';
 import { ScriptStatusComponent } from '../script-status/script-status.component';
 import { MotionProfilesComponent } from '../motion-profiles/motion-profiles.component';
+import { TCodeCommandsPanelComponent } from '../tcode-commands-panel/tcode-commands-panel.component';
 import { ServerService } from '../../services/server.service';
 import { SettingsService } from '../../services/settings.service';
 import { SettingsComponent } from '../settings/settings.component';
@@ -31,6 +32,7 @@ import { AlertService } from '../../services/alert.service';
       MediaItemAltScriptsComponent, 
       ScriptStatusComponent, 
       MotionProfilesComponent, 
+      TCodeCommandsPanelComponent, 
       SettingsComponent,
       AlertsComponent,
       ConfirmDialogComponent
@@ -87,6 +89,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   get motionProfilesOpen() {
     return this.m_motionProfilesOpen && this.controlsVisible;
   };
+  // TCode commands panel (expanding row under the motion profiles row). Same
+  // local-toggle pattern as the motion profiles - independent of the landing
+  // page's TCode drawer.
+  get tcodeCommandsOpen() {
+    return this.m_tcodeCommandsOpen && this.controlsVisible;
+  };
   mediaSettingsOpen = false;
   altScriptsOpen = false;
   // Media popover (properties + subtitles toggle).
@@ -104,6 +112,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   private pendingTapTimer: any = null;
   private pendingClickTimer: any = null;
   private m_motionProfilesOpen = false;
+  private m_tcodeCommandsOpen = false;
   // Settings modal (rendered inside the video container so it also shows in
   // full screen). 
   settingsOpen = false;
@@ -153,6 +162,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   private hasMotionProfiles = false;
+  // True when at least one TCode command is visible (not hidden). The button
+  // and its row stay out of the controls entirely with 0 commands.
+  private hasTCodeCommands = false;
   private subscriptions: Subscription[] = [];
   private m_controlsVisible = false;
   // The full screen media sheet covers the whole video (controls included),
@@ -190,6 +202,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
               return;
           }
           this.hasMotionProfiles = settings.allChannelProfileNames?.length > 1 || false;
+      }),
+      this.serverService.tcodeCommands$.subscribe(commands => {
+          this.hasTCodeCommands = (commands as { hidden: boolean }[] | null)?.some(cmd => !cmd.hidden) || false;
       }),
       this.settingsService.settings$.subscribe(settings => {
         const setting = settings.find(s => s.key === 'videoIncrement');
@@ -1064,6 +1079,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy, AfterViewInit {
   // (see .motion-profiles-panel) - it just toggles its visibility here.
   toggleMotionProfiles(): void {
     this.m_motionProfilesOpen = !this.m_motionProfilesOpen;
+  }
+
+  // The TCode commands panel is rendered in-flow inside the video container
+  // (expanding row under the motion profiles row) - it just toggles its
+  // visibility here.
+  toggleTCodeCommands(): void {
+    this.m_tcodeCommandsOpen = !this.m_tcodeCommandsOpen;
   }
   
   private formatTime(timeInSeconds: number): { hours: string; minutes: string; seconds: string } {

@@ -12,6 +12,8 @@ import { MediaItemPropertiesComponent } from '../media-item-properties/media-ite
 import { MediaItemAltScriptsComponent } from '../media-item-alt-scripts/media-item-alt-scripts.component';
 import { ScriptStatusComponent } from '../script-status/script-status.component';
 import { MotionProfilesComponent } from '../motion-profiles/motion-profiles.component';
+import { TCodeCommandsPanelComponent } from '../tcode-commands-panel/tcode-commands-panel.component';
+import { ServerService } from '../../services/server.service';
 
 // Compact stand-in for the video player while media plays on the external
 // player (see the "External player" local setting). It shows the playing
@@ -20,7 +22,7 @@ import { MotionProfilesComponent } from '../motion-profiles/motion-profiles.comp
 // full screen are all absent).
 @Component({
     selector: 'app-external-player',
-    imports: [MediaItemPropertiesComponent, MediaItemAltScriptsComponent, ScriptStatusComponent, MotionProfilesComponent],
+    imports: [MediaItemPropertiesComponent, MediaItemAltScriptsComponent, ScriptStatusComponent, MotionProfilesComponent, TCodeCommandsPanelComponent],
     templateUrl: './external-player.component.html',
     changeDetection: ChangeDetectionStrategy.Eager,
     styleUrl: './external-player.component.css'
@@ -32,6 +34,12 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
     mediaItem: MediaItem | null = null;
     scriptStatusOpen = false;
     motionProfilesOpen = false;
+    tcodeCommandsOpen = false;
+    // Same gating as the video player's controls: the motion profiles
+    // selector is hidden with only 1 profile (nothing to select) and the
+    // TCode commands button with 0 visible commands.
+    hasMotionProfiles = false;
+    hasTCodeCommands = false;
     mediaSettingsOpen = false;
     altScriptsOpen = false;
     heatmapSvg: string | null = null;
@@ -66,12 +74,22 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
         private messageHandlerService: MessageHandlerService,
         private videoService: VideoService,
         private mediaListService: MediaListService,
+        private serverService: ServerService,
         private sanitizer: DomSanitizer,
         private ngZone: NgZone
     ) {
         this.subscriptions.push(
             this.messageHandlerService.stopAllMedia$.subscribe(() => {
                 this.stop();
+            }),
+            this.serverService.serverChannels$.subscribe(settings => {
+                if (!settings) {
+                    return;
+                }
+                this.hasMotionProfiles = settings.allChannelProfileNames?.length > 1 || false;
+            }),
+            this.serverService.tcodeCommands$.subscribe(commands => {
+                this.hasTCodeCommands = (commands as { hidden: boolean }[] | null)?.some(cmd => !cmd.hidden) || false;
             })
         );
     }
@@ -200,6 +218,13 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
         this.motionProfilesOpen = !this.motionProfilesOpen;
     }
 
+    // The TCode commands are rendered under the motion profiles inside the
+    // player container (see .tcode-commands-embedded) - it just toggles its
+    // visibility here.
+    toggleTCodeCommands(): void {
+        this.tcodeCommandsOpen = !this.tcodeCommandsOpen;
+    }
+
     openMediaSettings(): void {
         if (!this.mediaItem) {
             return;
@@ -227,6 +252,8 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
             this.toggleScriptStatus();
         if (this.motionProfilesOpen)
             this.toggleMotionProfiles();
+        if (this.tcodeCommandsOpen)
+            this.toggleTCodeCommands();
         this.setHeatmapSvg(null);
         this.resetPosition();
         this.videoService.stopVideo();

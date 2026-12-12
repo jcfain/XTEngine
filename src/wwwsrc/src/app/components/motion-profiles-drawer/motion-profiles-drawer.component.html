@@ -1,0 +1,26 @@
+<div class="profiles-commands-modal">
+  <div class="profiles-header">
+    <div class="profiles-filter">
+      <input type="text" placeholder="Filter profiles..." [(ngModel)]="filterText" />
+    </div>
+    <button class="profiles-close-button icon-button icon-button--dark" title="Close profiles" (click)="close.emit()">
+      <svg class="buttonImage"><use href="#x"></use></svg>
+    </button>
+  </div>
+
+  <div class="pill-scroll">
+    <div class="pill-grid">
+      @for (profile of filteredProfiles; track profile) {
+        <button
+          class="button--pill"
+          [class.button--pill--active]="profile === selectedProfile"
+          (click)="selectProfile(profile)">{{ profile }}</button>
+      }
+    </div>
+    @if (!showList) {
+      <div class="list-empty">{{ emptyMessage }}</div>
+    } @else if (filteredProfiles.length === 0) {
+      <div class="list-empty">No profiles match your filter.</div>
+    }
+  </div>
+</div>

@@ -1,0 +1,13 @@
+<div class="tcode-commands-panel-container" [style.width]="width">
+  <div class="tcode-commands-panel-model">
+    @if (visibleCommands.length === 0) {
+      <div class="list-empty">No TCode commands found. Visit the settings &gt; system tab to add some.</div>
+    }
+    @for (cmd of visibleCommands; track cmd) {
+      <button
+        class="button--pill"
+        [title]="cmd.command"
+        (click)="sendCommand(cmd)">{{ cmd.name }}</button>
+    }
+  </div>
+</div>

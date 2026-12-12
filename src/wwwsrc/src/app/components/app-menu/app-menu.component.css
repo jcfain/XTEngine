@@ -74,3 +74,9 @@
   fill: currentColor;
   flex-shrink: 0;
 }
+/* The motion profiles symbol defines its wave path without a stroke, so it
+   only renders where the host sets a stroke color (e.g. the players). Paint
+   it with the menu item's own colour here. */
+.motion-profiles-icon {
+  stroke: currentColor;
+}

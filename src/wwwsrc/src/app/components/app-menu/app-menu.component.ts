@@ -19,9 +19,10 @@ import { VideoService } from '../../services/video.service';
   styleUrl: './app-menu.component.css'
 })
 export class AppMenuComponent implements OnInit, OnDestroy {
-  // The TCode drawer is owned by the media toolbar (its parent), so the menu
-  // just reports the click and lets the toolbar toggle the drawer.
+  // The TCode and Profiles drawers are owned by the media toolbar (its parent),
+  // so the menu just reports the click and lets the toolbar toggle the drawer.
   @Output() tcodeClick = new EventEmitter<void>();
+  @Output() profilesClick = new EventEmitter<void>();
 
   menuOpen = false;
   xrPlayerEnabled = false;
@@ -96,5 +97,10 @@ export class AppMenuComponent implements OnInit, OnDestroy {
   onTcode(): void {
     this.menuOpen = false;
     this.tcodeClick.emit();
+  }
+
+  onProfiles(): void {
+    this.menuOpen = false;
+    this.profilesClick.emit();
   }
 }

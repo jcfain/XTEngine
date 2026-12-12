@@ -40,10 +40,5 @@
     box-sizing: border-box;
 }
 
-/* The command list panel scrolls as a whole (see .tcode-commands-modal);
-   the bordered look comes from the global .pill-scroll styles. */
-.pill-scroll {
-    display: flex;
-    flex-flow: column;
-    gap: 8px;
-}
+/* The command list panel is the global bordered .pill-scroll wrapping a
+   wrapping .pill-grid (same layout as the other toolbar drawers). */

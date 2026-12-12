@@ -218,3 +218,26 @@ button.video-control:hover {
     overflow-y: auto;
     --motion-profiles-border-color: transparent;
 }
+
+/* TCode commands: same push-down behaviour as the motion profiles (see
+   .motion-profiles-embedded) - a static 20vh cap that scrolls on y, so
+   opening it grows the player by at most 20vh. */
+.tcode-commands-embedded {
+    width: 100%;
+    max-height: 20vh;
+    overflow-y: auto;
+    --tcode-commands-panel-max-height: none;
+}
+
+/* TCode button: matches the video player's (same background color and
+   wordmark sizing - see video-player.component.css). */
+.video-control--action-tcode {
+    background-color: peachpuff;
+}
+
+.video-control--action-tcode > svg.tcode-button-icon {
+    width: 32px;
+    height: 10px;
+    color: black;
+    flex-shrink: 0;
+}
