@@ -18,14 +18,7 @@ bool FunscriptHandler::load(const QString& funscriptString)
     QByteArray funData = readFile(funscriptString);
     if(funData.isEmpty())
         return false;
-    return load(funData);
-}
-
-bool FunscriptHandler::load(const QByteArray& byteArray)
-{
-    QMutexLocker locker(&mutex);
-    unload();
-    QJsonObject obj = readJson(byteArray);
+    QJsonObject obj = readJson(funData, funscriptString);
     if(obj.isEmpty())
         return false;
 
@@ -41,7 +34,7 @@ bool FunscriptHandler::load(const Track &channelName, const QString &funscriptPa
     if(funData.isEmpty())
         return false;
 
-    QJsonObject obj = readJson(funData);
+    QJsonObject obj = readJson(funData, funscriptPath);
     if(obj.isEmpty())
         return false;
 
@@ -270,7 +263,7 @@ void FunscriptHandler::jsonToFunscript(const QJsonObject& json, FunscriptMetadat
 ///
 QJsonObject FunscriptHandler::readScriptJson(QString scriptPath)
 {
-    return readJson(readFile(scriptPath));
+    return readJson(readFile(scriptPath), scriptPath);
 }
 
 ///
@@ -530,13 +523,13 @@ QByteArray FunscriptHandler::readFile(QString file)
 {
     if (file.isEmpty())
     {
-        LogHandler::Error("Loading funscript failed: Empty string" );
+        LogHandler::Error("[FunscriptHandler::readFile] Loading funscript failed: Empty string" );
         return QByteArray();
     }
     LogHandler::Debug("Funscript load: "+file);
     QFile loadFile(file);
     if (!loadFile.open(QIODevice::ReadOnly)) {
-        LogHandler::Warn("Loading funscript failed: Couldn't open funscript file.");
+        LogHandler::Error("[FunscriptHandler::readFile] Loading funscript failed: Couldn't open funscript file: "+file);
         return QByteArray();
     }
 
@@ -544,11 +537,11 @@ QByteArray FunscriptHandler::readFile(QString file)
     return loadFile.readAll();
 }
 
-QJsonObject FunscriptHandler::readJson(QByteArray data)
+QJsonObject FunscriptHandler::readJson(QByteArray data, QString file)
 {
     if (data.isEmpty())
     {
-        LogHandler::Error("Loading funscript failed: Empty byte array" );
+        LogHandler::Error("[FunscriptHandler::readJson] Loading funscript failed: Empty byte array for file: " +file );
         return QJsonObject();
     }
 
@@ -556,7 +549,7 @@ QJsonObject FunscriptHandler::readJson(QByteArray data)
     QJsonDocument doc = QJsonDocument::fromJson(data, &error);
 
     if(doc.isNull()) {
-        LogHandler::Error("Loading funscript JSON failed: " + error.errorString());
+        LogHandler::Error("[FunscriptHandler::readJson] Loading funscript JSON failed: " + error.errorString() + " for file: "+file);
         return QJsonObject();
     }
     return doc.object();
@@ -778,7 +771,7 @@ QList<ScriptInfo> FunscriptHandler::getSFMATracks(QString libraryItemMediaPath)
     QByteArray bytes = readFile(scriptPath);
     if(bytes.isEmpty())
         return scriptInfos;
-    QJsonObject json = readJson(bytes);
+    QJsonObject json = readJson(bytes, scriptPath);
     if(json.isEmpty())
         return scriptInfos;
 
@@ -807,7 +800,7 @@ bool FunscriptHandler::isSFMA(QString libraryItemMediaPath)
     QByteArray bytes = readFile(scriptPath);
     if(bytes.isEmpty())
         return false;
-    QJsonObject json = readJson(bytes);
+    QJsonObject json = readJson(bytes, scriptPath);
     if(json.isEmpty() || json[m_sfmaJSONObjectName].isNull())
         return false;
 

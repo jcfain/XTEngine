@@ -25,7 +25,6 @@ public:
     FunscriptHandler(QObject* parent = nullptr);
     ~FunscriptHandler();
     bool load(const QString& funscript);
-    bool load(const QByteArray& funscript);
     bool load(const Track& channelName, const QString& funscript);
     bool load(const Track& channelName, const QByteArray& funscript);
     void unload();
@@ -79,7 +78,7 @@ private:
     static inline int m_globalOffset;
     static inline int m_globalOffsetWeb;
     static QByteArray readFile(QString file);
-    static QJsonObject readJson(QByteArray data);
+    static QJsonObject readJson(QByteArray data, QString file);
     void jsonToFunscript(QJsonObject json);
     void jsonToFunscript(const QJsonObject& json, Funscript& funscript);
     void jsonToFunscript(const QJsonObject& json, QHash<qint64, int>& actions);
