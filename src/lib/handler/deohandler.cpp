@@ -120,8 +120,8 @@ void InputHeresphereConnectionHandler::readData()
     QJsonDocument doc = QJsonDocument::fromJson(datagram, &error);
     if (doc.isNull())
     {
-        LogHandler::Error("Heresphere/Deo json response error: "+error.errorString());
-        LogHandler::Error("datagram: "+datagram);
+        LogHandler::Error("Heresphere json response error: "+error.errorString());
+        LogHandler::Error("Heresphere datagram: "+datagram);
         //emit connectionChange({DeviceName::Deo, ConnectionStatus::Error, "Read error: " + error.errorString()});
 //        if(currentPacket != nullptr)
 //        {

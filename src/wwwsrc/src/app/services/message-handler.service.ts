@@ -60,9 +60,11 @@ export class MessageHandlerService {
 
   // Current playback position of the external player (HereSphere/DeoVR),
   // reported in the player's sync packets and throttled to ~10 Hz by the
-  // server (see HttpHandler::externalMediaPosition).
-  private externalMediaPositionSubject = new BehaviorSubject<{time: number, duration: number, playing: boolean, playbackSpeed: number} | null>(null);
-  externalMediaPosition$: Observable<{time: number, duration: number, playing: boolean, playbackSpeed: number} | null> = this.externalMediaPositionSubject.asObservable();
+  // server (see HttpHandler::externalMediaPosition). `id` is the playing
+  // media item, so a client that opens while a session is running can adopt
+  // it from this same stream (see ExternalPlayerComponent).
+  private externalMediaPositionSubject = new BehaviorSubject<{id: string, time: number, duration: number, playing: boolean, playbackSpeed: number} | null>(null);
+  externalMediaPosition$: Observable<{id: string, time: number, duration: number, playing: boolean, playbackSpeed: number} | null> = this.externalMediaPositionSubject.asObservable();
 
   private channelProfileChangedSubject = new BehaviorSubject<string | null>(null);
   channelProfileChanged$: Observable<string | null> = this.channelProfileChangedSubject.asObservable();
@@ -268,6 +270,7 @@ export class MessageHandlerService {
         case 'externalMediaPosition': {
           const messageObj = data['message'];
           this.externalMediaPositionSubject.next({
+            id: messageObj?.['id'] ?? '',
             time: messageObj?.['time'] ?? 0,
             duration: messageObj?.['duration'] ?? 0,
             playing: messageObj?.['playing'] ?? false,

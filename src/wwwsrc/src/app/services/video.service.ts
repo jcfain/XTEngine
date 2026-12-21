@@ -181,6 +181,16 @@ export class VideoService {
       this.playingMediaItemSubject.next(value);
   }
 
+  // Makes `item` the playing item WITHOUT starting playback in this browser -
+  // the "adopt a running external player session" case (see
+  // ExternalPlayerComponent.adoptExternalSession). Unlike playVideo it never
+  // opens the external player tab (the media is already playing there), and
+  // unlike the playingMediaItem setter (which only refreshes an item that is
+  // already playing) it can also clear the playing item (value == null).
+  setPlayingItem(item: MediaItem | null): void {
+    this.playingMediaItemSubject.next(item);
+  }
+
   // set playingMediaItem(item: MediaItem | null) {
   //     this.playingMediaItemSubject.next(item);
   // }

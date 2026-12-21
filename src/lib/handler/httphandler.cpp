@@ -334,12 +334,18 @@ HttpHandler::HttpHandler(MediaLibraryHandler* mediaLibraryHandler, QObject *pare
         _webSocketHandler->sendCommand("heatmap", obj);
     });
 
-    connect(this, &HttpHandler::externalMediaPosition, this, [this](qint64 time, qint64 duration, bool playing, double playbackSpeed){
+    connect(this, &HttpHandler::externalMediaPosition, this, [this](qint64 time, qint64 duration, bool playing, double playbackSpeed, QString id){
+        // Cache the position so a client connecting later can be sent the
+        // current position immediately (see on_webSocketClient_Connected).
+        m_externalPlayerTime = time;
         QJsonObject obj;
         obj["time"] = (qint64)time;
         obj["duration"] = (qint64)duration;
         obj["playing"] = playing;
         obj["playbackSpeed"] = playbackSpeed;
+        // The playing media item, so a client that opens while a session is
+        // running can adopt it from this same stream (no separate message).
+        obj["id"] = id;
         _webSocketHandler->sendCommand("externalMediaPosition", obj);
     });
 
@@ -2346,6 +2352,22 @@ void HttpHandler::on_webSocketClient_Connected(QWebSocket* client)
         QString command = _libraryLoaded ? "mediaLoaded" : "mediaLoading";
         client->sendTextMessage("{ \"command\": \""+command+"\"}");
         client->sendTextMessage("{ \"command\": \"mediaLoadingStatus\", \"message\": \""+_libraryLoadingStatus+"\"}");
+        // A running external player session: send the new client the current
+        // position immediately (with the playing item's id) so it adopts the
+        // session instead of showing an empty player. Without this the client
+        // would wait for the next ~10 Hz position update from the external
+        // player. The id is empty when nothing is playing, in which case there
+        // is nothing to adopt and no message is sent.
+        QString id = XMediaStateHandler::getPlayingID();
+        if(!id.isEmpty()) {
+            QJsonObject obj;
+            obj["time"] = m_externalPlayerTime;
+            obj["duration"] = 0;
+            obj["playing"] = false;
+            obj["playbackSpeed"] = 1.0;
+            obj["id"] = id;
+            _webSocketHandler->sendCommand("externalMediaPosition", obj, client);
+        }
     }
 }
 

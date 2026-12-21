@@ -65,6 +65,17 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
     // One-shot guard: armed when a new video starts, disarmed on stop and
     // after advancing, so the ~10 Hz updates can't trigger multiple advances.
     private autoAdvanceArmed = false;
+    // The external player session adopted from the server (see
+    // adoptExternalSession): the id of the item the external player
+    // (HereSphere/DeoVR/Whirligig) is playing, or null when nothing is
+    // adopted. The id arrives with the externalMediaPosition$ updates. A
+    // session the user started locally in this browser is never adopted (and
+    // never cleared by adoptExternalSession's guard).
+    private adoptedItemId: string | null = null;
+    // A session that could not be adopted yet (the media list has not loaded,
+    // or the user is playing something locally): retried when the media list
+    // updates or a new session state arrives.
+    private pendingAdoptItemId: string | null = null;
 
     private subscriptions: Subscription[] = [];
 
@@ -124,6 +135,16 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
                     playbackSpeed: v.playbackSpeed,
                     updatedAt: performance.now()
                 };
+                // Adopt a running external player session reported by the
+                // server: a browser instance opened while the external player
+                // is already playing shows that session instead of an empty
+                // player. The item id rides along with the position updates
+                // (no separate message); an empty id means nothing is playing.
+                if (v.id) {
+                    this.adoptExternalSession(v.id);
+                } else {
+                    this.clearAdoptedSession();
+                }
                 // Auto-advance: near the end of the video, start the next
                 // displayed media list item. Requires playing (a pause near
                 // the end must not advance) and is one-shot per video.
@@ -131,6 +152,13 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
                     && v.time >= v.duration - ExternalPlayerComponent.autoAdvanceThresholdMs) {
                     this.autoAdvanceArmed = false;
                     this.mediaListService.playNextVideo();
+                }
+            }),
+            // The media list loads asynchronously: retry a pending adoption
+            // when the list updates (the item may not be in the list yet).
+            this.mediaListService.mediaList$.subscribe(() => {
+                if (this.pendingAdoptItemId) {
+                    this.adoptExternalSession(this.pendingAdoptItemId);
                 }
             })
         );
@@ -257,5 +285,62 @@ export class ExternalPlayerComponent implements OnInit, OnDestroy {
         this.setHeatmapSvg(null);
         this.resetPosition();
         this.videoService.stopVideo();
+        // The user stopped this browser's playback: if an external player
+        // session is still waiting to be adopted, adopt it now (the external
+        // player is still playing it - the UI should reflect that).
+        if (this.pendingAdoptItemId) {
+            this.adoptExternalSession(this.pendingAdoptItemId);
+        }
+    }
+
+    /**
+     * Adopts a running external player session reported by the server: the
+     * session becomes the playing item (the same state a media list click
+     * produces, minus opening the media - the external player is already
+     * playing it), plus the shuffle-mode scroll to the item in the list.
+     * Display-only: it never starts/stops playback and never re-triggers the
+     * funscript sync. The item id arrives with the externalMediaPosition$
+     * updates. An item the user started locally in this browser is never
+     * overridden - the session is remembered (pendingAdoptItemId) and retried
+     * when the media list updates or the local playback stops.
+     */
+    private adoptExternalSession(itemId: string): void {
+        if (!itemId || itemId === this.adoptedItemId) {
+            return;
+        }
+        const playing = this.videoService.playingMediaItem;
+        if (playing && playing.id !== this.adoptedItemId) {
+            // The user started a different item locally; keep it and wait.
+            this.pendingAdoptItemId = itemId;
+            return;
+        }
+        const item = this.mediaListService.mediaList?.find(m => m.id === itemId);
+        if (!item) {
+            // Not in the (cached) media list yet - retry when it updates.
+            this.pendingAdoptItemId = itemId;
+            return;
+        }
+        this.pendingAdoptItemId = null;
+        this.adoptedItemId = itemId;
+        this.videoService.setPlayingItem(item);
+        this.mediaListService.scrollToItem(item);
+    }
+
+    /**
+     * The external player reported no playing item (an empty id in a position
+     * update): drop the adopted item, but only if it is still the playing one
+     * - an item the user started locally in the meantime stays.
+     */
+    private clearAdoptedSession(): void {
+        const adopted = this.adoptedItemId;
+        this.adoptedItemId = null;
+        this.pendingAdoptItemId = null;
+        if (adopted === null) {
+            return;
+        }
+        const playing = this.videoService.playingMediaItem;
+        if (playing && playing.id === adopted) {
+            this.videoService.setPlayingItem(null);
+        }
     }
 }

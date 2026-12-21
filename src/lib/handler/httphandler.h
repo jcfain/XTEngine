@@ -41,8 +41,10 @@ signals:
     void heatmapGenerated(QString svg);
     // Current playback position of the external player (HereSphere/DeoVR),
     // forwarded from the sync packets so the web external player UI can show
-    // a position indicator on the heat map.
-    void externalMediaPosition(qint64 time, qint64 duration, bool playing, double playbackSpeed);
+    // a position indicator on the heat map. `id` is the playing media item,
+    // so a client that opens while a session is running can adopt it from
+    // this same stream (see ExternalPlayerComponent).
+    void externalMediaPosition(qint64 time, qint64 duration, bool playing, double playbackSpeed, QString id);
     void swapScript(ScriptInfo script);
     void clean1024();
     void updateMetadata(LibraryListItemMetaData258 value);
@@ -122,6 +124,11 @@ private:
     QTimer m_sessionPolice;
     int m_sessionTimeoutInSecs = 3600; // 1 hr
     QString m_hostAddress;
+
+    // Last position (ms) reported by the external player, cached from the
+    // externalMediaPosition updates so a client connecting later can be sent
+    // the current position immediately (see on_webSocketClient_Connected).
+    qint64 m_externalPlayerTime = 0;
 
     // /media response cache: the serialized library is rebuilt lazily and only
     // when it changes, so repeat requests are served from cache (or a 304).

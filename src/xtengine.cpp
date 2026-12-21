@@ -215,7 +215,10 @@ void XTEngine::init()
         if(m_externalMediaPositionTimer.isValid() && m_externalMediaPositionTimer.elapsed() < 100)
             return;
         m_externalMediaPositionTimer.start();
-        _httpHandler->externalMediaPosition(packet.currentTime, packet.duration, packet.playing, packet.playbackSpeed);
+        // The playing item's id rides along with the position so a web client
+        // that opens while a session is running can adopt it from this stream
+        // (see ExternalPlayerComponent). Empty when nothing is playing.
+        _httpHandler->externalMediaPosition(packet.currentTime, packet.duration, packet.playing, packet.playbackSpeed, XMediaStateHandler::getPlayingID());
     });
     connect(_connectionHandler, &ConnectionHandler::action, _settingsActionHandler, &SettingsActionHandler::media_action);
     connect(_connectionHandler, &ConnectionHandler::inputConnectionChange, this, [this](ConnectionChangedSignal event) {
