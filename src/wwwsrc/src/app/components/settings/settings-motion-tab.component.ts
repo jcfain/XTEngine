@@ -52,7 +52,7 @@ export class SettingsMotionTabComponent implements OnInit {
     offsetHelpText = 'The percentage of the linked scripts time to offset.\nIf the offset is 0.1 and the parent action interval is 300ms, the offset will be 30ms after the linked script event.\nCan be any value between -1.00 and 1.00';
 
     private rangeDebounceers: { [id: string]: any } = {};
-    private rangeDebounceTimeout = 1000;
+    private rangeDebounceTimeout = 500;
 
     constructor(
         private serverService: ServerService,
@@ -161,6 +161,10 @@ export class SettingsMotionTabComponent implements OnInit {
     onRangeChange(range: ChannelRange, value: RangeValue): void {
         range.userMin = value.min;
         range.userMax = value.max;
+        // Keep the cached ChannelModel in sync so the auto-save (which posts
+        // the cache) persists the dragged values, not stale ones.
+        range.channel.userMin = value.min;
+        range.channel.userMax = value.max;
         const id = range.channel.channel;
         if (this.rangeDebounceers[id]) {
             clearTimeout(this.rangeDebounceers[id]);
@@ -169,6 +173,9 @@ export class SettingsMotionTabComponent implements OnInit {
             this.rangeDebounceers[id] = undefined;
         this.websocketService.sendTCodeRange(id, range.userMin, range.userMax);
         }, this.rangeDebounceTimeout);
+        // Safety-net auto-save: fires 3s after the last drag. Timer lives in
+        // the service so it survives tab switches and settings window closing.
+        this.serverService.scheduleRangeAutoSave();
     }
 
     homeDevice(): void {

@@ -42,6 +42,12 @@ export class ServerService {
   remoteUserSettingsDirty = false;
   serverChannelsDirty = false;
 
+  // Auto-save timer for range changes. Lives here (not in a component) so it
+  // survives the settings window closing — the safety-net save fires even if
+  // the user navigates away or closes the window.
+  private rangeAutoSaveTimer: any;
+  private rangeAutoSaveTimeout = 3000;
+
   constructor(
     private http: HttpClient,
     private settingsService: SettingsService,
@@ -61,6 +67,20 @@ export class ServerService {
 
   setSelectedChannelProfile(profile: string): void {
     this.selectedChannelProfileSubject.next(profile);
+  }
+
+  // Restart the auto-save timer. Called on every range drag; the save fires
+  // 3s after the last drag, regardless of which channel moved.
+  scheduleRangeAutoSave(): void {
+    if (this.rangeAutoSaveTimer) {
+      clearTimeout(this.rangeAutoSaveTimer);
+    }
+    this.rangeAutoSaveTimer = setTimeout(() => {
+      this.rangeAutoSaveTimer = undefined;
+      this.saveServerChannels().subscribe({
+        error: (err) => console.error('Auto-save failed:', err)
+      });
+    }, this.rangeAutoSaveTimeout);
   }
 
   ping(): Observable<any> {
