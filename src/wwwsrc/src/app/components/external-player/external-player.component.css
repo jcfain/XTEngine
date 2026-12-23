@@ -147,14 +147,6 @@ button.video-control-main {
     background-color: transparent;
 }
 
-button.video-control-other {
-    max-width: none;
-}
-
-button.video-control-other:not(:last-child) {
-    margin-right: 4px;
-}
-
 .player-button-icon {
     min-height: 8px;
     min-width: 8px;
@@ -229,15 +221,15 @@ button.video-control:hover {
     --tcode-commands-panel-max-height: none;
 }
 
-/* TCode button: matches the video player's (same background color and
-   wordmark sizing - see video-player.component.css). */
 .video-control--action-tcode {
-    background-color: peachpuff;
+    /* background-color: transparent !important; */
+    max-width: 64px !important;
 }
 
 .video-control--action-tcode > svg.tcode-button-icon {
-    width: 32px;
-    height: 10px;
-    color: black;
+    height: 16px;
+    width: auto;
+    max-width: 48px;
+    color: var(--button-text-color);
     flex-shrink: 0;
 }

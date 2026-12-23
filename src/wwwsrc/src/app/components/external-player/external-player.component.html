@@ -23,7 +23,7 @@
       </button>
     }
     @if (hasTCodeCommands) {
-      <button data-title="TCode commands" id="externalTCodeButton" class="video-control--action-tcode video-control video-control-other" [class.button-down]="tcodeCommandsOpen" (click)="toggleTCodeCommands()">
+      <button data-title="TCode commands" id="externalTCodeButton" class="video-control video-control-main video-control--action-tcode" [class.button-down]="tcodeCommandsOpen" (click)="toggleTCodeCommands()">
         <svg class="tcode-button-icon" viewBox="0 0 357 109" xmlns="http://www.w3.org/2000/svg">
           <use href="#tcode"></use>
         </svg>
