@@ -48,7 +48,7 @@ QString TCodeHandler::funscriptToTCode(QMap<QString, std::shared_ptr<FunscriptAc
         QByteArray channelNameUtf8 = tcodeChannelName.toUtf8();
         int currentDestinationTCode = calculateRange(channelNameUtf8, position);
         tcode += QString::number(currentDestinationTCode).rightJustified(SettingsHandler::getTCodePadding(), '0');
-        if (axisAction->interval > 0)
+        if (axisAction->interval > -1)
         {
           tcode += "I";
           tcode += QString::number(axisAction->interval);
@@ -244,7 +244,7 @@ QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::share
     tcodeTemp += modifierSymbol;
     tcodeTemp += QString::number(interval);
 
-    if(interval > 0 && channel->Gradient && gcode < INT64_MAX)
+    if(interval > -1 && channel->Gradient && gcode < INT64_MAX)
     {
         tcodeTemp += "G";
         tcodeTemp += QString::number(gcode);
