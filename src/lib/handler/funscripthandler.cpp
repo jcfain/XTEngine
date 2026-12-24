@@ -659,6 +659,8 @@ void FunscriptHandler::actionSequence(const Funscript* funscript, const int &des
     }
 }
 
+int FunscriptHandler::funClamp(int pos)
+{
     return XMath::constrain(pos, 0, 100);
 }
 
