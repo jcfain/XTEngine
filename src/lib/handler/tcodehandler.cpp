@@ -52,21 +52,21 @@ QString TCodeHandler::funscriptToTCode(QMap<QString, std::shared_ptr<FunscriptAc
         {
           tcode += "I";
           tcode += QString::number(axisAction->interval);
-        }
-        int gradient = 0;
-        if(channelModel->Gradient)
-        {
-            tcode += "G";
-            // Invert last/next exactly like current so the slope is computed from
-            // consistently inverted positions.
-            auto invertPos = [channelModel](int p)
-            {
-                return (p > -1 && channelModel->FunscriptInverted) ? XMath::reverseNumber(p, 0, 100) : p;
-            };
-            int previousDestinationTCode = calculateRange(channelNameUtf8, invertPos(axisAction->currentSequence.lastDestinationPos));
-            int nextDestinationTCode = calculateRange(channelNameUtf8, invertPos(axisAction->currentSequence.nextDestinationPos));
-            gradient = calculateGradient(previousDestinationTCode, currentDestinationTCode, nextDestinationTCode, axisAction->currentSequence.lastDestinationAt, axisAction->currentSequence.currentDestinationAt, axisAction->currentSequence.nextDestinationAt);
-            tcode += QString::number(gradient);
+          int gradient = 0;
+          if(channelModel->Gradient)
+          {
+              tcode += "G";
+              // Invert last/next exactly like current so the slope is computed from
+              // consistently inverted positions.
+              auto invertPos = [channelModel](int p)
+              {
+                  return (p > -1 && channelModel->FunscriptInverted) ? XMath::reverseNumber(p, 0, 100) : p;
+              };
+              int previousDestinationTCode = calculateRange(channelNameUtf8, invertPos(axisAction->currentSequence.lastDestinationPos));
+              int nextDestinationTCode = calculateRange(channelNameUtf8, invertPos(axisAction->currentSequence.nextDestinationPos));
+              gradient = calculateGradient(previousDestinationTCode, currentDestinationTCode, nextDestinationTCode, axisAction->currentSequence.lastDestinationAt, axisAction->currentSequence.currentDestinationAt, axisAction->currentSequence.nextDestinationAt);
+              tcode += QString::number(gradient);
+          }
         }
         if (channelModel->Channel == TCodeChannelLookup::Stroke())
             mainAction = axisAction;
@@ -244,7 +244,7 @@ QString TCodeHandler::getMotionModifierTCode(ChannelModel33* channel, std::share
     tcodeTemp += modifierSymbol;
     tcodeTemp += QString::number(interval);
 
-    if(channel->Gradient && gcode < INT64_MAX)
+    if(interval > 0 && channel->Gradient && gcode < INT64_MAX)
     {
         tcodeTemp += "G";
         tcodeTemp += QString::number(gcode);

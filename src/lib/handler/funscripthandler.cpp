@@ -630,7 +630,7 @@ void FunscriptHandler::actionSequence(const Funscript* funscript, const int &des
         if(destinationEnd(funscript, atAIndex))
             return;
         seq.lastDestinationAt = atList.value(atAIndex);
-        seq.lastDestinationPos = actionsList.value(seq.lastDestinationAt);
+        seq.lastDestinationPos = funClamp(actionsList.value(seq.lastDestinationAt));
         int atZIndex = atAIndex - 1;
         if(atZIndex > -1)
         {
@@ -644,7 +644,7 @@ void FunscriptHandler::actionSequence(const Funscript* funscript, const int &des
         if(destinationEnd(funscript, atBIndex))
             return;
         seq.currentDestinationAt = atList.value(atBIndex);
-        seq.currentDestinationPos = actionsList.value(seq.currentDestinationAt);
+        seq.currentDestinationPos = funClamp(actionsList.value(seq.currentDestinationAt));
         seq.currentDestinationInterval = seq.lastDestinationAt > -1 ? seq.currentDestinationAt - seq.lastDestinationAt : -1;
     }
 
@@ -654,9 +654,12 @@ void FunscriptHandler::actionSequence(const Funscript* funscript, const int &des
         if(destinationEnd(funscript, atCIndex))
             return;
         seq.nextDestinationAt = atList.value(atCIndex);
-        seq.nextDestinationPos = actionsList.value(seq.nextDestinationAt);
+        seq.nextDestinationPos = funClamp(actionsList.value(seq.nextDestinationAt));
         seq.nextDestinationInterval = seq.currentDestinationAt > -1 ? seq.nextDestinationAt - seq.currentDestinationAt : -1;
     }
+}
+
+    return XMath::constrain(pos, 0, 100);
 }
 
 ///

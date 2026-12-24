@@ -88,6 +88,7 @@ private:
 
     bool destinationEnd(const Funscript* funscript, const int& index);
     void actionSequence(const Funscript* funscript, const int &destinationIndex, FunscriptActionSequence& future);
+    int funClamp(int pos);
 };
 
 #endif // FUNSCRIPTHANDLER_H
