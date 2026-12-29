@@ -88,7 +88,7 @@
 
     /* Media item state colors (media list name text) */
     --media-list-overlay-background: rgba(0,0,0,0.2);
-    --media-item-background: transparent;
+    --media-item-background: var(--background-color);
     --media-item-hover-color: plum;
     --media-item-noscript-color: grey;
     --media-item-noscript-hover-color: lightgrey;

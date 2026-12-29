@@ -130,7 +130,7 @@
        see popScale in the component), and raise it above its siblings so the
        lifted shadow paints on top of them. */
     transform: scale(var(--media-item-pop-scale, 1.03));
-    z-index: 1;
+    z-index: var(--z-hover);
 }
 
 .media-item.media-item-playing:hover {

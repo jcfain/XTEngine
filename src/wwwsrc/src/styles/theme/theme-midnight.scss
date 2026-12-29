@@ -89,7 +89,7 @@
 
     /* Media item state colors (media list name text) */
     --media-list-overlay-background: rgba(0,0,0,0.2);
-    --media-item-background: transparent;
+    --media-item-background: var(--background-color);
     --media-item-hover-color: plum;
     --media-item-noscript-color: grey;
     --media-item-noscript-hover-color: lightgrey;
@@ -115,6 +115,7 @@
        so a new layer can be inserted without renumbering. CDK's overlay
        container is a fixed 1000; --z-cdk documents that band and the alerts
        align to it. */
+    --z-hover: 1;      /* Media item hover pop */
     --z-player-overlay: 50; /* in-player overlays that must stay under the toolbar
                                dropdown / sheet / modals (debug playback stats) */
     --z-sticky: 100;      /* in-flow sticky headers + in-player chrome (controls, panels) */
