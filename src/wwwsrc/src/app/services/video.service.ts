@@ -320,9 +320,17 @@ export class VideoService {
     if (playing) {
       playing.playing = false;
       (playing as any).stopped = true;
-      this.sendMediaState();
+      // Clear the item BEFORE notifying the backend: sendMediaState() reports
+      // the "nothing playing" state (with the stopped flag) only once
+      // playingMediaItem is null - otherwise it would post the stale item's
+      // path with a zero duration, which the backend ignores. The stopped
+      // flag makes SyncHandler reset its funscript search state (and cancel
+      // the sync loop) so that replaying this same item re-runs the search -
+      // which is what regenerates the heat map. See
+      // SyncHandler::searchForFunscript (packet.stopped).
       this.playingMediaItemSubject.next(null);
     }
+    this.sendMediaState();
   }
   stopVideo(): void {
     this.clearVideo();
@@ -1035,7 +1043,11 @@ export class VideoService {
 				"playing": false,
 				"currentTime": 0,
 				"duration": 0,
-				"playbackSpeed": 1.0
+				"playbackSpeed": 1.0,
+				// Nothing is playing: tell the backend to reset its funscript
+				// search state so a later replay of the same item is not
+				// deduplicated away (see SyncHandler::searchForFunscript).
+				"stopped": true
 			}).subscribe();
 		}
   }

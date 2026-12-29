@@ -336,4 +336,9 @@ export interface XTPWebMediaState {
     currentTime: number;
     duration: number;
     playbackSpeed: number;
+    // Set on the stop/clear notification so the backend resets its funscript
+    // search state (SyncHandler::searchForFunscript reacts to packet.stopped).
+    // Without it, replaying the same media item is deduplicated away and the
+    // heat map is never regenerated.
+    stopped?: boolean;
 }
